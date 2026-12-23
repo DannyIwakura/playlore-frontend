@@ -64,6 +64,43 @@ export interface AnunciosRespuestaDTO {
   hayMas: boolean
 }
 
+/** F14: ranking explicable de anuncios, nunca de personas. */
+export interface AnuncioRecomendadoDTO {
+  anuncio: AnuncioDTO
+  score: number
+  razones: string[]
+}
+
+/** Tope del backend para `/anuncios/recomendados`. */
+export const MAX_RECOMENDADOS = 20
+
+/** Normaliza la respuesta y descarta entradas sin anuncio válido o razones vacías. */
+export function normalizarRecomendados(datos: unknown): AnuncioRecomendadoDTO[] {
+  if (!Array.isArray(datos)) return []
+  const vistos = new Set<number>()
+  const resultado: AnuncioRecomendadoDTO[] = []
+  for (const entrada of datos) {
+    if (!entrada || typeof entrada !== 'object') continue
+    const item = entrada as { anuncio?: unknown; score?: unknown; razones?: unknown }
+    const anuncio = item.anuncio
+    if (!anuncio || typeof anuncio !== 'object') continue
+    const dto = anuncio as AnuncioDTO
+    if (!Number.isSafeInteger(dto.idAnuncio) || dto.idAnuncio <= 0 || vistos.has(dto.idAnuncio)) continue
+    vistos.add(dto.idAnuncio)
+    const scoreBruto = typeof item.score === 'number' && Number.isFinite(item.score) ? item.score : 0
+    const score = Math.min(Math.max(Math.round(scoreBruto), 0), 100)
+    const razones = Array.isArray(item.razones)
+      ? [...new Set(item.razones.filter(
+          (r): r is string => typeof r === 'string' && r.trim().length > 0,
+        ).map((r) => r.trim()))]
+      : []
+    resultado.push({ anuncio: dto, score, razones })
+  }
+  return resultado
+    .sort((a, b) => b.score - a.score || a.anuncio.idAnuncio - b.anuncio.idAnuncio)
+    .slice(0, MAX_RECOMENDADOS)
+}
+
 export interface FiltrosAnuncios {
   nombre: string
   genero: string

@@ -4,6 +4,7 @@ import {
   serializarParamsAnuncios,
   type AnunciosRespuestaDTO,
   type AnuncioDTO,
+  type AnuncioRecomendadoDTO,
   type ContactoAnuncioRespuestaDTO,
   type FiltrosAnuncios,
   type FormatoAnuncio,
@@ -43,6 +44,10 @@ export const anunciosApi = {
 
   mios() {
     return api.get<AnuncioDTO[]>('/anuncios/mios')
+  },
+
+  recomendados(size: number = 9) {
+    return api.get<AnuncioRecomendadoDTO[]>('/anuncios/recomendados', { params: { size } })
   },
 
   porPersonaje(personajeId: number) {
