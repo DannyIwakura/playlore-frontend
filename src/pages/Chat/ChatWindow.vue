@@ -24,6 +24,15 @@ import { useChatModeracion } from './composables/useChatModeracion'
 import { useChatDenuncias } from './composables/useChatDenuncias'
 import { registrarMensajeNoLeido, inicializarOSumarUltimo } from './chatNoLeidos'
 import { parsearDmDeQuery } from './deepLinkDm'
+import {
+  formatoExpiracionEscena,
+  MAX_GANCHO,
+  MAX_MENSAJE_UNION,
+  opcionesEscenaDuracion,
+  textoPlanoGancho,
+  validarGancho,
+  type DuracionEscena,
+} from './escenas'
 
 const router = useRouter()
 const route = useRoute()
@@ -604,10 +613,28 @@ async function abrirCanalTrasInvitacion(canalId: number) {
 
 // Lista de canales (modal)
 const mostrarListaCanales = ref(false)
-const pestanaLista = ref<'oficiales' | 'usuarios'>('oficiales')
+const pestanaLista = ref<'oficiales' | 'usuarios' | 'escenas'>('oficiales')
 const canalesOficiales = ref<any[]>([])
 const canalesUsuarios = ref<any[]>([])
+const escenasAbiertas = ref<any[]>([])
 const cargandoLista = ref(false)
+
+// Ganchos y escenas abiertas (F15)
+const mostrarModalEscena = ref(false)
+const editorEscena = ref({ gancho: '', escenaAbierta: false, escenaDuracion: '' as DuracionEscena | '' })
+const opcionesDuracionEscena = computed(() =>
+  canalActivo.value?.escenaAbierta
+    ? [{ value: '' as const, label: 'Mantener duración actual' }, ...opcionesEscenaDuracion]
+    : [...opcionesEscenaDuracion]
+)
+const errorEscena = ref('')
+const guardandoEscena = ref(false)
+
+const escenaUnionTarget = ref<any>(null)
+const mostrarModalUnionEscena = ref(false)
+const mensajeUnionEscena = ref('')
+const errorUnionEscena = ref('')
+const enviandoUnionEscena = ref(false)
 
 // Crear canal
 const mostrarModalCrear = ref(false)
@@ -648,7 +675,8 @@ const cualquierModalAbierto = computed(() =>
   mostrarModalCrear.value || mostrarModalEditarCanal.value || mostrarPerfil.value ||
   mostrarConfirmacionDesconectar.value || !!mensajeModal.value || !!confirmModal.value ||
   mostrarConfirmacionEliminar.value || !!banTarget.value || !!denunciaTarget.value || !!silenciarTarget.value ||
-  mostrarBaneados.value || !!conversacionACerrar.value || !!invitacionTarget.value
+  mostrarBaneados.value || !!conversacionACerrar.value || !!invitacionTarget.value ||
+  mostrarModalEscena.value || mostrarModalUnionEscena.value
 )
 watch(cualquierModalAbierto, (abierto) => {
   if (abierto) window.dispatchEvent(new CustomEvent('pl:modal-abierto'))
@@ -1339,13 +1367,15 @@ async function seleccionarCanal(canal: any) {
 async function cargarListaCanales() {
   cargandoLista.value = true
   try {
-    const [unidos, disponibles] = await Promise.all([
+    const [unidos, disponibles, escenas] = await Promise.all([
       chatApi.obtenerCanalesUnidos(),
       chatApi.obtenerCanalesDisponibles(),
+      chatApi.listarEscenasAbiertas().catch(() => ({ data: [] })),
     ])
     const todos = combinarCanales(unidos.data, disponibles.data)
     canalesOficiales.value = todos.filter((c: any) => c.tipo === 'OFFICIAL')
     canalesUsuarios.value = todos.filter((c: any) => c.tipo !== 'OFFICIAL')
+    escenasAbiertas.value = Array.isArray(escenas.data) ? escenas.data : []
   } catch {} finally { cargandoLista.value = false }
 }
 
@@ -1376,6 +1406,111 @@ async function abrirCanalDesdeLista(canal: any) {
     return
   }
   await unirseACanal(canal.id)
+}
+
+/** Abre el editor parcial de gancho/escena del canal activo (dueño o admin). */
+function abrirModalEscena() {
+  if (!canalActivo.value) return
+  const abierta = canalActivo.value.escenaAbierta === true
+  editorEscena.value = {
+    gancho: canalActivo.value.gancho || '',
+    escenaAbierta: abierta,
+    escenaDuracion: abierta ? '' : '24H',
+  }
+  errorEscena.value = ''
+  mostrarModalEscena.value = true
+}
+
+async function guardarEscena() {
+  if (!canalActivo.value || guardandoEscena.value) return
+  const error = validarGancho(editorEscena.value.gancho)
+  if (error) {
+    errorEscena.value = error
+    return
+  }
+  guardandoEscena.value = true
+  errorEscena.value = ''
+  try {
+    const payload: Record<string, unknown> = {
+      // Cadena vacía = limpiar el gancho en el backend (null significa "no tocar").
+      gancho: textoPlanoGancho(editorEscena.value.gancho),
+    }
+    if (editorEscena.value.escenaAbierta !== Boolean(canalActivo.value.escenaAbierta)) {
+      payload.escenaAbierta = editorEscena.value.escenaAbierta
+    }
+    if (editorEscena.value.escenaAbierta && editorEscena.value.escenaDuracion) {
+      payload.escenaDuracion = editorEscena.value.escenaDuracion
+    }
+    const { data } = await chatApi.actualizarEscena(canalActivo.value.id, payload)
+    canalActivo.value = { ...canalActivo.value, ...data }
+    canalesUnidos.value = canalesUnidos.value.map((c: any) => c.id === data.id ? { ...c, ...data } : c)
+    mostrarModalEscena.value = false
+  } catch (e: any) {
+    errorEscena.value = e.response?.data?.error || 'No pudimos actualizar la escena.'
+  } finally {
+    guardandoEscena.value = false
+  }
+}
+
+/** Si ya eres miembro (o anfitrión), abre la escena directamente sin pasar por el CTA. */
+async function abrirEscenaYaUnida(canal: any) {
+  mostrarListaCanales.value = false
+  await seleccionarCanal(canal)
+}
+
+/** CTA de escena abierta: mensaje opcional antes de entrar o escribir al anfitrión. */
+function abrirUnionEscena(canal: any) {
+  escenaUnionTarget.value = canal
+  mensajeUnionEscena.value = ''
+  errorUnionEscena.value = ''
+  mostrarModalUnionEscena.value = true
+}
+
+async function confirmarUnionEscena() {
+  const canal = escenaUnionTarget.value
+  if (!canal || enviandoUnionEscena.value) return
+  if (mensajeUnionEscena.value.length > MAX_MENSAJE_UNION) {
+    errorUnionEscena.value = `El mensaje no puede superar ${MAX_MENSAJE_UNION} caracteres.`
+    return
+  }
+  const sesion = characterSessionStore.sesionActual.value
+  if (!sesion) {
+    errorUnionEscena.value = 'Selecciona una sesión de personaje antes de unirte.'
+    return
+  }
+  enviandoUnionEscena.value = true
+  errorUnionEscena.value = ''
+  try {
+    const { data } = await chatApi.unirmeConPersonaje(canal.id, {
+      personajeId: sesion.personajeId,
+      mensaje: mensajeUnionEscena.value.trim() || undefined,
+    })
+    mostrarModalUnionEscena.value = false
+    escenaUnionTarget.value = null
+    mostrarListaCanales.value = false
+    if (data?.destino === 'CANAL') {
+      await cargarCanalesUnidos()
+      const unido = canalesUnidos.value.find((c: any) => c.id === canal.id) ?? canal
+      await seleccionarCanal(unido)
+    } else if (data?.destino === 'DM' && data.personajeDestinoId != null) {
+      await cargarConversaciones()
+      abrirConversacionPrivada(
+        data.personajeDestinoId,
+        canal.creadorNombre || 'Anfitrión',
+        avatarUrl(canal.creadorAvatar),
+      )
+      mostrarMensajeModal(
+        'Mensaje al anfitrión',
+        'Esta escena es privada o no puedes entrar directamente: enviamos tu mensaje a su anfitrión.',
+      )
+    } else {
+      mostrarMensajeModal('Escena', 'No pudimos determinar el destino de la unión.')
+    }
+  } catch (e: any) {
+    errorUnionEscena.value = e.response?.data?.error || 'No pudimos unirte a la escena.'
+  } finally {
+    enviandoUnionEscena.value = false
+  }
 }
 
 function abrirModalCrear() {
@@ -1964,6 +2099,15 @@ onUnmounted(() => {
                   <i class="bi bi-people-fill" aria-hidden="true"></i> {{ canalActivo.miembroCount }} miembros
                 </button>
               </div>
+              <div v-if="canalActivo.escenaAbierta || canalActivo.gancho" class="chat-header__escena">
+                <span v-if="canalActivo.escenaAbierta" class="chat-canal-badge chat-canal-badge--escena">
+                  <i class="bi bi-broadcast-pin" aria-hidden="true"></i> Escena abierta
+                  <span v-if="canalActivo.escenaAbiertaHasta">
+                    · {{ formatoExpiracionEscena(canalActivo.escenaAbiertaHasta) }}
+                  </span>
+                </span>
+                <p v-if="canalActivo.gancho" class="chat-header__gancho">{{ canalActivo.gancho }}</p>
+              </div>
             </div>
 
             <div class="chat-header__acciones d-flex align-items-center gap-1">
@@ -1987,6 +2131,11 @@ onUnmounted(() => {
                       class="chat-header__btn d-none d-md-inline-flex" aria-label="Ver personajes baneados del canal"
                       @click="abrirModalBaneados">
                 <i class="bi bi-hammer" aria-hidden="true"></i>
+              </button>
+              <button v-if="miRolEnCanal === 'OWNER' || miRolEnCanal === 'ADMIN'" type="button"
+                      class="chat-header__btn d-none d-md-inline-flex" aria-label="Gestionar escena"
+                      title="Gestionar escena" @click="abrirModalEscena">
+                <i class="bi bi-broadcast-pin" aria-hidden="true"></i>
               </button>
               <button v-if="miRolEnCanal === 'OWNER' || miRolEnCanal === 'ADMIN'" type="button"
                       class="chat-header__btn d-none d-md-inline-flex" aria-label="Editar canal"
@@ -2017,6 +2166,11 @@ onUnmounted(() => {
                           role="menuitem" class="chat-acciones-menu__item"
                           @click="mostrarAccionesCanal = false; abrirModalBaneados()">
                     <i class="bi bi-hammer" aria-hidden="true"></i> Baneados del canal
+                  </button>
+                  <button v-if="miRolEnCanal === 'OWNER' || miRolEnCanal === 'ADMIN'" type="button"
+                          role="menuitem" class="chat-acciones-menu__item"
+                          @click="mostrarAccionesCanal = false; abrirModalEscena()">
+                    <i class="bi bi-broadcast-pin" aria-hidden="true"></i> Gestionar escena
                   </button>
                   <button v-if="miRolEnCanal === 'OWNER' || miRolEnCanal === 'ADMIN'" type="button"
                           role="menuitem" class="chat-acciones-menu__item"
@@ -2454,6 +2608,9 @@ onUnmounted(() => {
       <button type="button" class="chat-lista-tabs__tab" role="tab"
               :aria-selected="pestanaLista === 'usuarios'" :class="{ active: pestanaLista === 'usuarios' }"
               @click="pestanaLista = 'usuarios'">Canales de usuarios</button>
+      <button type="button" class="chat-lista-tabs__tab" role="tab"
+              :aria-selected="pestanaLista === 'escenas'" :class="{ active: pestanaLista === 'escenas' }"
+              @click="pestanaLista = 'escenas'">Escenas abiertas</button>
     </div>
 
     <div v-if="cargandoLista" class="chat-mensajes__estado" role="status">
@@ -2485,7 +2642,7 @@ onUnmounted(() => {
         </li>
       </ul>
     </template>
-    <template v-else>
+    <template v-else-if="pestanaLista === 'usuarios'">
       <p v-if="canalesUsuarios.length === 0" class="text-muted small text-center py-3 mb-0">
         No hay canales de usuarios disponibles
       </p>
@@ -2513,6 +2670,33 @@ onUnmounted(() => {
       <button type="button" class="btn btn-primary btn-sm w-100" @click="abrirModalCrear">
         <i class="bi bi-plus-lg" aria-hidden="true"></i> Crear nuevo canal
       </button>
+    </template>
+    <template v-else>
+      <p class="form-text mb-2">
+        Escenas con gancho abierto por la comunidad. Si el canal es privado, se avisará a su anfitrión.
+      </p>
+      <p v-if="escenasAbiertas.length === 0" class="text-muted small text-center py-3 mb-0">
+        No hay escenas abiertas ahora mismo
+      </p>
+      <ul v-else class="chat-canales-lista">
+        <li v-for="c in escenasAbiertas" :key="c.id">
+          <button type="button" class="chat-canal-fila"
+                  :aria-label="c.miRol ? `Abrir la escena ${c.nombre}` : `Unirme a la escena ${c.nombre}`"
+                  @click="c.miRol ? abrirEscenaYaUnida(c) : abrirUnionEscena(c)">
+            <img :src="canalAvatar(c)" class="rounded-circle flex-shrink-0" width="36" height="36" alt="" />
+            <span class="flex-grow-1 min-w-0">
+              <span class="chat-canal-fila__nombre text-truncate">{{ c.nombre }}</span>
+              <span v-if="c.gancho" class="chat-escena-fila__gancho">{{ c.gancho }}</span>
+              <span class="chat-canal-fila__meta">
+                <span class="badge chat-canal-badge chat-canal-badge--escena">Escena abierta</span>
+                {{ formatoExpiracionEscena(c.escenaAbiertaHasta) }} · {{ c.miembroCount }} miembros
+              </span>
+            </span>
+            <span v-if="c.miRol" class="badge chat-rol-badge" :class="`chat-rol-badge--${(c.miRol || 'member').toLowerCase()}`">{{ etiquetaRolCanal(c.miRol) }}</span>
+            <span v-else class="chat-canal-fila__accion">Unirme</span>
+          </button>
+        </li>
+      </ul>
     </template>
   </ModalFormulario>
 
@@ -2876,6 +3060,84 @@ onUnmounted(() => {
     @cancelar="confirmModal = null"
   />
 
+  <!-- Modal: Gestionar gancho y escena abierta (F15) -->
+  <ModalFormulario v-if="mostrarModalEscena" titulo="Gestionar escena" ancho="md"
+                   @cerrar="mostrarModalEscena = false">
+    <form id="form-escena" novalidate @submit.prevent="guardarEscena">
+      <p class="form-text mb-3">
+        El gancho es texto plano (máx. {{ MAX_GANCHO }} caracteres) y se muestra a quienes exploran
+        escenas abiertas. Abrir la escena permite que otros personajes se unan o escriban al anfitrión.
+      </p>
+      <div class="mb-3">
+        <label class="form-label" for="chat-escena-gancho">Gancho (opcional)</label>
+        <textarea id="chat-escena-gancho" v-model="editorEscena.gancho" class="form-control form-control-sm"
+                  rows="3" :maxlength="MAX_GANCHO" :aria-invalid="errorEscena ? 'true' : undefined"
+                  :aria-describedby="errorEscena ? 'chat-escena-error' : undefined"
+                  @input="errorEscena = ''"></textarea>
+      </div>
+      <div class="form-check form-switch mb-3">
+        <input id="chat-escena-abierta" v-model="editorEscena.escenaAbierta" class="form-check-input"
+               type="checkbox" role="switch" />
+        <label class="form-check-label" for="chat-escena-abierta">Escena abierta</label>
+      </div>
+      <div v-if="editorEscena.escenaAbierta" class="mb-3">
+        <label class="form-label" for="chat-escena-duracion">Duración</label>
+        <select id="chat-escena-duracion" v-model="editorEscena.escenaDuracion"
+                class="form-select form-select-sm">
+          <option v-for="opcion in opcionesDuracionEscena" :key="opcion.value || 'actual'" :value="opcion.value">
+            {{ opcion.label }}
+          </option>
+        </select>
+      </div>
+      <p v-if="errorEscena" id="chat-escena-error" class="text-danger small mb-2" role="alert">
+        {{ errorEscena }}
+      </p>
+      <div class="d-flex justify-content-end gap-2">
+        <button type="button" class="btn btn-secondary btn-sm" @click="mostrarModalEscena = false">
+          Cancelar
+        </button>
+        <button type="submit" class="btn btn-primary btn-sm" :disabled="guardandoEscena">
+          <span v-if="guardandoEscena" class="spinner-border spinner-border-sm" aria-hidden="true"></span>
+          {{ guardandoEscena ? 'Guardando…' : 'Guardar escena' }}
+        </button>
+      </div>
+    </form>
+  </ModalFormulario>
+
+  <!-- Modal: Unirme a una escena abierta (F15) -->
+  <ModalFormulario v-if="mostrarModalUnionEscena" titulo="Unirme a la escena" ancho="md"
+                   @cerrar="mostrarModalUnionEscena = false; escenaUnionTarget = null">
+    <form id="form-union-escena" novalidate @submit.prevent="confirmarUnionEscena">
+      <p class="fw-semibold mb-1">{{ escenaUnionTarget?.nombre }}</p>
+      <p v-if="escenaUnionTarget?.gancho" class="form-text mb-2">{{ escenaUnionTarget.gancho }}</p>
+      <p class="form-text mb-3">
+        Si la escena es pública entrarás directamente; si es privada, enviaremos un mensaje a su anfitrión.
+      </p>
+      <div class="mb-3">
+        <label class="form-label" for="chat-union-mensaje">Mensaje (opcional)</label>
+        <textarea id="chat-union-mensaje" v-model="mensajeUnionEscena" class="form-control form-control-sm"
+                  rows="3" :maxlength="MAX_MENSAJE_UNION"
+                  :aria-invalid="errorUnionEscena ? 'true' : undefined"
+                  :aria-describedby="errorUnionEscena ? 'chat-union-error' : undefined"
+                  @input="errorUnionEscena = ''"></textarea>
+        <p class="form-text mb-0">Hasta {{ MAX_MENSAJE_UNION }} caracteres.</p>
+      </div>
+      <p v-if="errorUnionEscena" id="chat-union-error" class="text-danger small mb-2" role="alert">
+        {{ errorUnionEscena }}
+      </p>
+      <div class="d-flex justify-content-end gap-2">
+        <button type="button" class="btn btn-secondary btn-sm"
+                @click="mostrarModalUnionEscena = false; escenaUnionTarget = null">
+          Cancelar
+        </button>
+        <button type="submit" class="btn btn-primary btn-sm" :disabled="enviandoUnionEscena">
+          <span v-if="enviandoUnionEscena" class="spinner-border spinner-border-sm" aria-hidden="true"></span>
+          {{ enviandoUnionEscena ? 'Enviando…' : 'Unirme' }}
+        </button>
+      </div>
+    </form>
+  </ModalFormulario>
+
   <!-- Modal: Aviso -->
   <ModalAviso v-if="aviso" :mensaje="aviso" @cerrar="aviso = null" />
 </template>
@@ -3119,6 +3381,18 @@ onUnmounted(() => {
 .chat-canal-badge--staff {
   color: var(--pl-info-ink);
   background: rgba(var(--pl-info-rgb), 0.14);
+}
+.chat-canal-badge--escena {
+  color: var(--pl-success-ink);
+  background: rgba(var(--pl-success-rgb), 0.14);
+}
+.chat-escena-fila__gancho {
+  display: block;
+  overflow: hidden;
+  color: var(--pl-ink);
+  font-size: 0.78rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .chat-lista-tabs {
@@ -3621,6 +3895,22 @@ onUnmounted(() => {
   margin: 0;
   font-size: 0.75rem;
   color: var(--pl-muted);
+}
+.chat-header__escena {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.55rem;
+  margin-top: 0.15rem;
+}
+.chat-header__gancho {
+  margin: 0;
+  overflow: hidden;
+  color: var(--pl-primary-ink);
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .chat-header__btn {
   display: inline-flex;

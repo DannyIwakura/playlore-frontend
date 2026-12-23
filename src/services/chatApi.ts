@@ -16,6 +16,28 @@ export const chatApi = {
     return api.get('/canales/disponibles', { headers: getAuthHeaders() })
   },
 
+  /** F15: escenas abiertas vigentes y públicas. */
+  listarEscenasAbiertas() {
+    return api.get('/canales/escenas-abiertas', { headers: getAuthHeaders() })
+  },
+
+  /** F15: actualización parcial de gancho/estado de escena (dueño o admin del canal). */
+  actualizarEscena(canalId: number, data: {
+    gancho?: string | null
+    escenaAbierta?: boolean
+    escenaDuracion?: string
+  }) {
+    return api.put(`/canales/${canalId}/escena`, data, { headers: getAuthHeaders() })
+  },
+
+  /** F15: entra al canal o abre un DM con el anfitrión si es privado/baneado. */
+  unirmeConPersonaje(canalId: number, data: {
+    personajeId?: number
+    mensaje?: string
+  }) {
+    return api.post(`/canales/${canalId}/unirme-con-personaje`, data, { headers: getAuthHeaders() })
+  },
+
   crearCanal(data: { nombre: string; descripcion?: string; privado?: boolean }) {
     return api.post('/canales', data, { headers: getAuthHeaders() })
   },
