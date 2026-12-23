@@ -4,13 +4,30 @@ import {
   serializarParamsAnuncios,
   type AnunciosRespuestaDTO,
   type AnuncioDTO,
+  type AnuncioRecomendadoDTO,
+  type ContactoAnuncioRespuestaDTO,
   type FiltrosAnuncios,
+  type FormatoAnuncio,
+  type GuardadoRespuestaDTO,
+  type RitmoAnuncio,
+  type TipoEscenaAnuncio,
 } from '../pages/Anuncios/anuncios'
 
 export interface DatosAnuncio {
   contenido: string
   categoriaIds: number[]
   personajeId?: number
+  tipoEscena?: TipoEscenaAnuncio | null
+  ritmo?: RitmoAnuncio | null
+  formato?: FormatoAnuncio | null
+  busco?: string | null
+  disponibilidad?: string | null
+  zonaHoraria?: string | null
+}
+
+export interface DatosContactoAnuncio {
+  personajeId: number
+  mensaje?: string
 }
 
 /**
@@ -29,8 +46,16 @@ export const anunciosApi = {
     return api.get<AnuncioDTO[]>('/anuncios/mios')
   },
 
+  recomendados(size: number = 9) {
+    return api.get<AnuncioRecomendadoDTO[]>('/anuncios/recomendados', { params: { size } })
+  },
+
   porPersonaje(personajeId: number) {
     return api.get<AnuncioDTO[]>(`/anuncios/personaje/${personajeId}`)
+  },
+
+  guardados() {
+    return api.get<AnuncioDTO[]>('/anuncios/guardados')
   },
 
   crear(datos: DatosAnuncio) {
@@ -47,5 +72,13 @@ export const anunciosApi = {
 
   eliminar(idAnuncio: number) {
     return api.delete(`/anuncios/${idAnuncio}`)
+  },
+
+  toggleGuardado(idAnuncio: number) {
+    return api.post<GuardadoRespuestaDTO>(`/anuncios/${idAnuncio}/guardar`)
+  },
+
+  contactar(idAnuncio: number, datos: DatosContactoAnuncio) {
+    return api.post<ContactoAnuncioRespuestaDTO>(`/anuncios/${idAnuncio}/contactar`, datos)
   },
 }

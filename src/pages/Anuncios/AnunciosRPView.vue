@@ -5,6 +5,7 @@ import NavBar from '../../components/NavBar.vue'
 import Footer from '../../components/Footer.vue'
 import TarjetaAnuncio from '../../components/TarjetaAnuncio.vue'
 import RichTextEditor from '../../components/RichTextEditor.vue'
+import CamposAnuncio from '../../components/CamposAnuncio.vue'
 import ModalAviso from '../../components/ModalAviso.vue'
 import ModalConfirmacion from '../../components/ModalConfirmacion.vue'
 import ModalFormulario from '../../components/ModalFormulario.vue'
@@ -12,14 +13,23 @@ import PerfilPersonajeView from '../Personajes/PerfilPersonajeView.vue'
 import api from '../../services/api'
 import { userStore } from '../../store/userStore'
 import { enfocarPrimerError } from '../../composables/useFocoPrimerError'
+import { indicePestanaParaTecla } from '../../composables/usePestanas'
+import { opcionesEstadoRp } from '../Personajes/estadoRp'
 import {
   combinarLoteAnuncios,
   edadInvalida,
   edadNumero,
   filtrosAnunciosVacios,
   idsExcluidos,
+  MAX_MENSAJE_CONTACTO,
   mensajeErrorApi,
+  normalizarRecomendados,
+  opcionesFormato,
+  opcionesRitmo,
+  opcionesTipoEscena,
+  TAMANIO_LOTE,
   type AnuncioDTO,
+  type AnuncioRecomendadoDTO,
   type FiltrosAnuncios,
 } from './anuncios'
 import { anunciosApi } from '../../services/anunciosApi'
@@ -30,8 +40,22 @@ interface PersonajePropio {
   nombre: string
 }
 
+type PestanaAnuncios = 'explorar' | 'recomendados' | 'guardados'
+interface EstadoContacto {
+  anuncio: AnuncioDTO
+  personajeId: number | null
+  mensaje: string
+  error: string | null
+  enviando: boolean
+}
+
 const router = useRouter()
 const opcionesGenero = ['Masculino', 'Femenino', 'No binario', 'Otro']
+const PESTANAS: { id: PestanaAnuncios; etiqueta: string; icono: string }[] = [
+  { id: 'explorar', etiqueta: 'Explorar', icono: 'bi-compass' },
+  { id: 'recomendados', etiqueta: 'Para ti', icono: 'bi-stars' },
+  { id: 'guardados', etiqueta: 'Guardados', icono: 'bi-bookmark' },
+]
 
 const filtros = ref<FiltrosAnuncios>(filtrosAnunciosVacios())
 const filtrosAbiertos = ref(true)
@@ -39,12 +63,23 @@ const filtrosFormRef = ref<HTMLFormElement | null>(null)
 const resultadosRef = ref<HTMLElement | null>(null)
 const errorEdad = ref<string | null>(null)
 
+const tabActiva = ref<PestanaAnuncios>('explorar')
+const tablistRef = ref<HTMLElement | null>(null)
 const anuncios = ref<AnuncioDTO[]>([])
+const recomendados = ref<AnuncioRecomendadoDTO[]>([])
+const cargandoRecomendados = ref(false)
+const buscadosRecomendados = ref(false)
+const errorRecomendados = ref<string | null>(null)
+const anunciosGuardados = ref<AnuncioDTO[]>([])
+const cargandoGuardados = ref(false)
+const errorGuardados = ref<string | null>(null)
+const guardandoId = ref<number | null>(null)
 const hayMas = ref(false)
 const cargando = ref(false)
 const cargandoMas = ref(false)
 const buscado = ref(false)
 const error = ref<string | null>(null)
+const contacto = ref<EstadoContacto | null>(null)
 
 const misAnuncios = ref<AnuncioDTO[]>([])
 const personajesPropios = ref<PersonajePropio[]>([])
@@ -66,6 +101,7 @@ const {
   aviso,
   abrirEditor,
   cerrarEditor,
+  actualizarCampos,
   guardar,
   cambiarActivo,
   pedirEliminar,
@@ -84,6 +120,11 @@ const filtrosActivos = computed(() => {
   if (edadNumero(actuales.edadMax) !== null) total++
   total += actuales.categoriaIds.length
   if (actuales.soloOnline) total++
+  if (actuales.tipoEscena) total++
+  if (actuales.ritmo) total++
+  if (actuales.formato) total++
+  if (actuales.estadoRp) total++
+  if (actuales.soloBuscandoRol) total++
   return total
 })
 
@@ -176,10 +217,37 @@ async function cargarMas() {
   }
 }
 
+// `soloBuscandoRol` equivale a `estadoRp=BUSCANDO_ROL` en el backend.
+function onCambiarEstadoRp() {
+  if (filtros.value.estadoRp) filtros.value.soloBuscandoRol = false
+}
+
+function onCambiarSoloBuscandoRol() {
+  if (filtros.value.soloBuscandoRol) filtros.value.estadoRp = ''
+}
+
 function limpiarFiltros() {
   filtros.value = filtrosAnunciosVacios()
   errorEdad.value = null
   void buscar()
+}
+
+async function cargarRecomendados() {
+  cargandoRecomendados.value = true
+  buscadosRecomendados.value = true
+  errorRecomendados.value = null
+  try {
+    const { data } = await anunciosApi.recomendados(TAMANIO_LOTE)
+    recomendados.value = normalizarRecomendados(data)
+  } catch (e) {
+    recomendados.value = []
+    errorRecomendados.value = mensajeErrorApi(
+      e,
+      'No pudimos cargar las recomendaciones. Inténtalo de nuevo.',
+    )
+  } finally {
+    cargandoRecomendados.value = false
+  }
 }
 
 async function cargarMisAnuncios() {
@@ -221,6 +289,125 @@ async function cargarPersonajesPropios() {
   }
 }
 
+async function cargarGuardados() {
+  cargandoGuardados.value = true
+  errorGuardados.value = null
+  try {
+    const { data } = await anunciosApi.guardados()
+    anunciosGuardados.value = Array.isArray(data) ? [...data] : []
+  } catch {
+    anunciosGuardados.value = []
+    errorGuardados.value = 'No pudimos cargar tus anuncios guardados. Inténtalo de nuevo.'
+  } finally {
+    cargandoGuardados.value = false
+  }
+}
+
+function actualizarEnListados(idAnuncio: number, cambios: Partial<AnuncioDTO>) {
+  const actualizar = (lista: AnuncioDTO[]) =>
+    lista.map((item) => (item.idAnuncio === idAnuncio ? { ...item, ...cambios } : item))
+  anuncios.value = actualizar(anuncios.value)
+  anunciosGuardados.value = actualizar(anunciosGuardados.value)
+  misAnuncios.value = actualizar(misAnuncios.value)
+  recomendados.value = recomendados.value.map((item) => ({
+    ...item,
+    anuncio: item.anuncio.idAnuncio === idAnuncio
+      ? { ...item.anuncio, ...cambios }
+      : item.anuncio,
+  }))
+}
+
+async function toggleGuardado(anuncio: AnuncioDTO) {
+  if (guardandoId.value !== null) return
+  guardandoId.value = anuncio.idAnuncio
+  try {
+    const { data } = await anunciosApi.toggleGuardado(anuncio.idAnuncio)
+    const guardado = data?.guardado === true
+    actualizarEnListados(anuncio.idAnuncio, { guardado })
+    if (guardado && !anunciosGuardados.value.some((item) => item.idAnuncio === anuncio.idAnuncio)) {
+      anunciosGuardados.value = [{ ...anuncio, guardado }, ...anunciosGuardados.value]
+    } else if (!guardado) {
+      anunciosGuardados.value = anunciosGuardados.value.filter(
+        (item) => item.idAnuncio !== anuncio.idAnuncio,
+      )
+    }
+  } catch (e) {
+    aviso.value = mensajeErrorApi(e, 'No pudimos actualizar tus guardados. Inténtalo de nuevo.')
+  } finally {
+    guardandoId.value = null
+  }
+}
+
+function abrirContacto(anuncio: AnuncioDTO) {
+  if (personajesPropios.value.length === 0) {
+    aviso.value = 'Necesitas al menos un personaje para contactar con un anuncio.'
+    return
+  }
+  contacto.value = {
+    anuncio,
+    personajeId: personajeSeleccionadoId.value ?? personajesPropios.value[0].idPersonaje,
+    mensaje: '',
+    error: null,
+    enviando: false,
+  }
+}
+
+async function enviarContacto() {
+  const estado = contacto.value
+  if (!estado || estado.enviando) return
+  if (estado.personajeId === null) {
+    estado.error = 'Selecciona el personaje con el que quieres escribir.'
+    return
+  }
+  if (estado.mensaje.length > MAX_MENSAJE_CONTACTO) {
+    estado.error = `El mensaje no puede superar ${MAX_MENSAJE_CONTACTO} caracteres.`
+    return
+  }
+
+  estado.enviando = true
+  estado.error = null
+  try {
+    const { data } = await anunciosApi.contactar(estado.anuncio.idAnuncio, {
+      personajeId: estado.personajeId,
+      mensaje: estado.mensaje.trim() || undefined,
+    })
+    actualizarEnListados(estado.anuncio.idAnuncio, {
+      contactos: data?.contactos ?? estado.anuncio.contactos + 1,
+    })
+    contacto.value = null
+    await router.push({
+      path: '/chat',
+      query: { dm: String(data?.personajeDestinoId ?? estado.anuncio.personajeId) },
+    })
+  } catch (e) {
+    estado.error = mensajeErrorApi(e, 'No pudimos enviar el mensaje. Inténtalo de nuevo.')
+  } finally {
+    estado.enviando = false
+  }
+}
+
+function enfocarPestana(indice: number) {
+  void nextTick(() => {
+    const pestana = tablistRef.value?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[indice]
+    pestana?.focus()
+  })
+}
+
+function seleccionarPestana(indice: number) {
+  tabActiva.value = PESTANAS[indice].id
+  enfocarPestana(indice)
+  if (tabActiva.value === 'recomendados' && !buscadosRecomendados.value) {
+    void cargarRecomendados()
+  }
+}
+
+function onTeclaPestana(event: KeyboardEvent, indice: number) {
+  const nuevo = indicePestanaParaTecla(event.key, indice, PESTANAS.length)
+  if (nuevo === null) return
+  event.preventDefault()
+  seleccionarPestana(nuevo)
+}
+
 /** Recarga guiada por el composable de edición tras crear/editar/activar/borrar. */
 async function recargar() {
   await Promise.all([cargarMisAnuncios(), cargarAnuncios()])
@@ -254,6 +441,7 @@ onMounted(async () => {
     cargarCategorias(),
     cargarPersonajesPropios(),
     cargarMisAnuncios(),
+    cargarGuardados(),
     cargarAnuncios(),
   ])
 })
@@ -272,7 +460,7 @@ onMounted(async () => {
         </p>
       </header>
 
-      <section class="pl-card filtros-panel" aria-labelledby="filtros-titulo">
+      <section v-show="tabActiva === 'explorar'" class="pl-card filtros-panel" aria-labelledby="filtros-titulo">
         <h2 id="filtros-titulo" class="visually-hidden">Filtros de anuncios</h2>
 
         <button
@@ -417,6 +605,69 @@ onMounted(async () => {
             </fieldset>
 
             <div class="filtro">
+              <label class="form-label" for="anuncio-filtro-tipo-escena">Tipo de escena</label>
+              <select
+                id="anuncio-filtro-tipo-escena"
+                v-model="filtros.tipoEscena"
+                class="form-select"
+              >
+                <option v-for="opcion in opcionesTipoEscena" :key="opcion.value" :value="opcion.value">
+                  {{ opcion.label }}
+                </option>
+              </select>
+            </div>
+
+            <div class="filtro">
+              <label class="form-label" for="anuncio-filtro-ritmo">Ritmo</label>
+              <select id="anuncio-filtro-ritmo" v-model="filtros.ritmo" class="form-select">
+                <option v-for="opcion in opcionesRitmo" :key="opcion.value" :value="opcion.value">
+                  {{ opcion.label }}
+                </option>
+              </select>
+            </div>
+
+            <div class="filtro">
+              <label class="form-label" for="anuncio-filtro-formato">Formato</label>
+              <select id="anuncio-filtro-formato" v-model="filtros.formato" class="form-select">
+                <option v-for="opcion in opcionesFormato" :key="opcion.value" :value="opcion.value">
+                  {{ opcion.label }}
+                </option>
+              </select>
+            </div>
+
+            <div class="filtro">
+              <label class="form-label" for="anuncio-filtro-estado-rp">Estado RP</label>
+              <select
+                id="anuncio-filtro-estado-rp"
+                v-model="filtros.estadoRp"
+                class="form-select"
+                @change="onCambiarEstadoRp"
+              >
+                <option value="">Cualquiera</option>
+                <option v-for="opcion in opcionesEstadoRp" :key="opcion.value" :value="opcion.value">
+                  {{ opcion.label }}
+                </option>
+              </select>
+            </div>
+
+            <div class="filtro">
+              <span class="form-label d-block">Señal rápida</span>
+              <div class="form-check form-switch">
+                <input
+                  id="anuncio-filtro-solo-buscando-rol"
+                  v-model="filtros.soloBuscandoRol"
+                  class="form-check-input"
+                  type="checkbox"
+                  role="switch"
+                  @change="onCambiarSoloBuscandoRol"
+                />
+                <label class="form-check-label" for="anuncio-filtro-solo-buscando-rol">
+                  Solo buscando rol
+                </label>
+              </div>
+            </div>
+
+            <div class="filtro">
               <span class="form-label d-block">Presencia</span>
               <div class="form-check form-switch">
                 <input
@@ -452,65 +703,226 @@ onMounted(async () => {
         </form>
       </section>
 
+      <div ref="tablistRef" class="anuncios-pestanas" role="tablist" aria-label="Anuncios RP">
+        <button
+          v-for="(pestana, indice) in PESTANAS"
+          :id="`anuncios-tab-${pestana.id}`"
+          :key="pestana.id"
+          type="button"
+          role="tab"
+          class="anuncios-pestana"
+          :class="{ 'is-active': tabActiva === pestana.id }"
+          :aria-selected="tabActiva === pestana.id"
+          :tabindex="tabActiva === pestana.id ? 0 : -1"
+          :aria-controls="`anuncios-panel-${pestana.id}`"
+          @click="seleccionarPestana(indice)"
+          @keydown="onTeclaPestana($event, indice)"
+        >
+          <i :class="`bi ${pestana.icono}`" aria-hidden="true"></i>
+          {{ pestana.etiqueta }}
+          <span v-if="pestana.id === 'guardados'" class="pl-status-pill pl-status-pill--neutral">
+            {{ anunciosGuardados.length }}
+          </span>
+        </button>
+      </div>
+
       <div ref="resultadosRef" class="anuncios-resultados">
-        <p class="visually-hidden" role="status" aria-live="polite">{{ anuncioResultados }}</p>
+        <section
+          v-if="tabActiva === 'explorar'"
+          id="anuncios-panel-explorar"
+          role="tabpanel"
+          aria-labelledby="anuncios-tab-explorar"
+          tabindex="0"
+        >
+          <p class="visually-hidden" role="status" aria-live="polite">{{ anuncioResultados }}</p>
 
-        <div v-if="error" class="pl-alert pl-alert--danger" role="alert">
-          <i class="bi bi-exclamation-triangle" aria-hidden="true"></i>
-          <span>{{ error }}</span>
-          <button type="button" class="pl-btn pl-btn--secondary pl-btn--sm" @click="buscar()">
-            Reintentar
-          </button>
-        </div>
+          <div v-if="error" class="pl-alert pl-alert--danger" role="alert">
+            <i class="bi bi-exclamation-triangle" aria-hidden="true"></i>
+            <span>{{ error }}</span>
+            <button type="button" class="pl-btn pl-btn--secondary pl-btn--sm" @click="buscar()">
+              Reintentar
+            </button>
+          </div>
 
-        <div v-else-if="cargando" class="anuncios-grid" aria-hidden="true">
-          <div v-for="n in 9" :key="n" class="anuncio-esqueleto"></div>
-        </div>
+          <div v-else-if="cargando" class="anuncios-grid" aria-hidden="true">
+            <div v-for="n in 9" :key="n" class="anuncio-esqueleto"></div>
+          </div>
 
-        <div v-else-if="!buscado" class="pl-empty-state">
-          <span class="pl-empty-state__icon" aria-hidden="true"><i class="bi bi-megaphone"></i></span>
-          <h2 class="pl-empty-state__title">Explora los anuncios</h2>
-          <p>Ajusta los filtros para encontrar personajes con ganas de rolear.</p>
-        </div>
+          <div v-else-if="!buscado" class="pl-empty-state">
+            <span class="pl-empty-state__icon" aria-hidden="true"><i class="bi bi-megaphone"></i></span>
+            <h2 class="pl-empty-state__title">Explora los anuncios</h2>
+            <p>Ajusta los filtros para encontrar personajes con ganas de rolear.</p>
+          </div>
 
-        <div v-else-if="anuncios.length === 0" class="pl-empty-state">
-          <span class="pl-empty-state__icon" aria-hidden="true"><i class="bi bi-search"></i></span>
-          <h2 class="pl-empty-state__title">Sin anuncios</h2>
-          <p>No hay anuncios que coincidan con esos filtros. Prueba con menos criterios.</p>
-          <button type="button" class="pl-btn pl-btn--secondary" @click="limpiarFiltros">
-            <i class="bi bi-x-circle" aria-hidden="true"></i>
-            Limpiar filtros
-          </button>
-        </div>
+          <div v-else-if="anuncios.length === 0" class="pl-empty-state">
+            <span class="pl-empty-state__icon" aria-hidden="true"><i class="bi bi-search"></i></span>
+            <h2 class="pl-empty-state__title">Sin anuncios</h2>
+            <p>No hay anuncios que coincidan con esos filtros. Prueba con menos criterios.</p>
+            <button type="button" class="pl-btn pl-btn--secondary" @click="limpiarFiltros">
+              <i class="bi bi-x-circle" aria-hidden="true"></i>
+              Limpiar filtros
+            </button>
+          </div>
 
-        <template v-else>
-          <p class="resultados-count">{{ textoResultados }}</p>
-          <div class="anuncios-grid">
+          <template v-else>
+            <p class="resultados-count">{{ textoResultados }}</p>
+            <div class="anuncios-grid">
+              <TarjetaAnuncio
+                v-for="anuncio in anuncios"
+                :key="anuncio.idAnuncio"
+                :anuncio="anuncio"
+                @ver-perfil="verPerfil"
+                @enviar-mp="enviarMp"
+                @guardar="toggleGuardado"
+                @contactar="abrirContacto"
+                @editar="abrirEditorDesdePanel($event)"
+                @cambiar-activo="activarDesdePanel"
+                @eliminar="pedirEliminar"
+              />
+            </div>
+
+            <div v-if="hayMas" class="anuncios-mas">
+              <button
+                type="button"
+                class="pl-btn pl-btn--secondary"
+                :disabled="cargandoMas"
+                @click="cargarMas()"
+              >
+                <span v-if="cargandoMas" class="spinner-border spinner-border-sm" aria-hidden="true"></span>
+                <i v-else class="bi bi-arrow-down-circle" aria-hidden="true"></i>
+                {{ cargandoMas ? 'Cargando…' : 'Ver más anuncios' }}
+              </button>
+            </div>
+          </template>
+        </section>
+
+        <section
+          v-else-if="tabActiva === 'recomendados'"
+          id="anuncios-panel-recomendados"
+          role="tabpanel"
+          aria-labelledby="anuncios-tab-recomendados"
+          tabindex="0"
+        >
+          <p class="visually-hidden" role="status" aria-live="polite">
+            {{ cargandoRecomendados ? 'Cargando recomendaciones…' : `${recomendados.length} anuncios recomendados` }}
+          </p>
+
+          <div class="recomendados-cabecera">
+            <div>
+              <h2 class="pl-page-title pl-page-title--small">Anuncios para ti</h2>
+              <p class="pl-lead">
+                Sugerencias explicables basadas en tus anuncios y categorías; no es un ranking de personas.
+              </p>
+            </div>
+            <button
+              type="button"
+              class="pl-btn pl-btn--secondary pl-btn--sm"
+              :disabled="cargandoRecomendados"
+              @click="cargarRecomendados()"
+            >
+              <i class="bi bi-arrow-clockwise" aria-hidden="true"></i>
+              Actualizar
+            </button>
+          </div>
+
+          <div v-if="errorRecomendados" class="pl-alert pl-alert--danger" role="alert">
+            <i class="bi bi-exclamation-triangle" aria-hidden="true"></i>
+            <span>{{ errorRecomendados }}</span>
+            <button type="button" class="pl-btn pl-btn--secondary pl-btn--sm" @click="cargarRecomendados()">
+              Reintentar
+            </button>
+          </div>
+
+          <div v-else-if="cargandoRecomendados" class="anuncios-grid" aria-hidden="true">
+            <div v-for="n in 3" :key="n" class="anuncio-esqueleto"></div>
+          </div>
+
+          <div v-else-if="recomendados.length === 0" class="pl-empty-state">
+            <span class="pl-empty-state__icon" aria-hidden="true"><i class="bi bi-stars"></i></span>
+            <h3 class="pl-empty-state__title">Sin recomendaciones por ahora</h3>
+            <p>Cuando haya anuncios activos que encajen con tus preferencias, los verás aquí.</p>
+            <button type="button" class="pl-btn pl-btn--secondary" @click="seleccionarPestana(0)">
+              Explorar anuncios
+            </button>
+          </div>
+
+          <div v-else class="anuncios-grid">
+            <article
+              v-for="recomendacion in recomendados"
+              :key="recomendacion.anuncio.idAnuncio"
+              class="recomendacion"
+            >
+              <TarjetaAnuncio
+                :anuncio="recomendacion.anuncio"
+                @ver-perfil="verPerfil"
+                @enviar-mp="enviarMp"
+                @guardar="toggleGuardado"
+                @contactar="abrirContacto"
+                @editar="abrirEditorDesdePanel($event)"
+                @cambiar-activo="activarDesdePanel"
+                @eliminar="pedirEliminar"
+              />
+              <div class="recomendacion__explicacion">
+                <p class="recomendacion__afinidad">
+                  <i class="bi bi-stars" aria-hidden="true"></i>
+                  Afinidad {{ recomendacion.score }}/100
+                </p>
+                <ul v-if="recomendacion.razones.length > 0" class="recomendacion__razones">
+                  <li v-for="razon in recomendacion.razones" :key="razon">
+                    <i class="bi bi-check2" aria-hidden="true"></i>
+                    {{ razon }}
+                  </li>
+                </ul>
+                <p v-else class="recomendacion__sin-razones">Sin señales compartidas todavía.</p>
+              </div>
+            </article>
+          </div>
+        </section>
+
+        <section
+          v-else
+          id="anuncios-panel-guardados"
+          role="tabpanel"
+          aria-labelledby="anuncios-tab-guardados"
+          tabindex="0"
+        >
+          <p class="visually-hidden" role="status" aria-live="polite">
+            {{ cargandoGuardados ? 'Cargando guardados…' : `${anunciosGuardados.length} anuncios guardados` }}
+          </p>
+
+          <div v-if="errorGuardados" class="pl-alert pl-alert--danger" role="alert">
+            <i class="bi bi-exclamation-circle" aria-hidden="true"></i>
+            <span>{{ errorGuardados }}</span>
+            <button type="button" class="pl-btn pl-btn--secondary pl-btn--sm" @click="cargarGuardados()">
+              Reintentar
+            </button>
+          </div>
+
+          <div v-else-if="cargandoGuardados" class="anuncios-grid" aria-hidden="true">
+            <div v-for="n in 3" :key="n" class="anuncio-esqueleto"></div>
+          </div>
+
+          <div v-else-if="anunciosGuardados.length === 0" class="pl-empty-state">
+            <span class="pl-empty-state__icon" aria-hidden="true"><i class="bi bi-bookmark"></i></span>
+            <h2 class="pl-empty-state__title">Aún no guardas anuncios</h2>
+            <p>Pulsa «Guardar» en cualquier anuncio para tenerlo a mano más tarde.</p>
+            <button type="button" class="pl-btn pl-btn--secondary" @click="seleccionarPestana(0)">
+              Explorar anuncios
+            </button>
+          </div>
+
+          <div v-else class="anuncios-grid">
             <TarjetaAnuncio
-              v-for="anuncio in anuncios"
+              v-for="anuncio in anunciosGuardados"
               :key="anuncio.idAnuncio"
               :anuncio="anuncio"
               @ver-perfil="verPerfil"
               @enviar-mp="enviarMp"
-              @editar="abrirEditorDesdePanel($event)"
-              @cambiar-activo="activarDesdePanel"
-              @eliminar="pedirEliminar"
+              @guardar="toggleGuardado"
+              @contactar="abrirContacto"
             />
           </div>
-
-          <div v-if="hayMas" class="anuncios-mas">
-            <button
-              type="button"
-              class="pl-btn pl-btn--secondary"
-              :disabled="cargandoMas"
-              @click="cargarMas()"
-            >
-              <span v-if="cargandoMas" class="spinner-border spinner-border-sm" aria-hidden="true"></span>
-              <i v-else class="bi bi-arrow-down-circle" aria-hidden="true"></i>
-              {{ cargandoMas ? 'Cargando…' : 'Ver más anuncios' }}
-            </button>
-          </div>
-        </template>
+        </section>
       </div>
 
       <section class="pl-card anuncios-mios" aria-labelledby="mis-anuncios-titulo">
@@ -649,6 +1061,8 @@ onMounted(async () => {
         </div>
       </fieldset>
 
+      <CamposAnuncio :editor="editor" @actualizar="actualizarCampos" />
+
       <p v-if="errorEditor" class="pl-alert pl-alert--danger mb-0" role="alert">
         <i class="bi bi-exclamation-circle-fill" aria-hidden="true"></i>{{ errorEditor }}
       </p>
@@ -672,6 +1086,73 @@ onMounted(async () => {
     @confirmar="confirmarEliminar()"
     @cancelar="confirmacionEliminar = null"
   />
+
+  <ModalFormulario
+    v-if="contacto"
+    :titulo="`Contactar con ${contacto.anuncio.nombrePersonaje}`"
+    ancho="md"
+    @cerrar="contacto = null"
+  >
+    <form novalidate @submit.prevent="enviarContacto()">
+      <p class="pl-field__hint">
+        Se enviará un mensaje inicial a «{{ contacto.anuncio.nombrePersonaje }}» desde el personaje
+        que elijas, y se abrirá la conversación.
+      </p>
+
+      <div class="pl-field">
+        <label class="form-label" for="anuncio-contacto-personaje">Tu personaje</label>
+        <select
+          id="anuncio-contacto-personaje"
+          v-model.number="contacto.personajeId"
+          class="form-select"
+        >
+          <option
+            v-for="personaje in personajesPropios"
+            :key="personaje.idPersonaje"
+            :value="personaje.idPersonaje"
+          >
+            {{ personaje.nombre }}
+          </option>
+        </select>
+      </div>
+
+      <div class="pl-field">
+        <label class="form-label" for="anuncio-contacto-mensaje">Mensaje (opcional)</label>
+        <textarea
+          id="anuncio-contacto-mensaje"
+          v-model="contacto.mensaje"
+          class="form-control"
+          rows="3"
+          :maxlength="MAX_MENSAJE_CONTACTO"
+          :aria-invalid="contacto.error ? 'true' : undefined"
+          :aria-describedby="contacto.error ? 'anuncio-contacto-error' : undefined"
+          @input="contacto.error = null"
+        ></textarea>
+        <p class="pl-field__hint">Hasta {{ MAX_MENSAJE_CONTACTO }} caracteres.</p>
+      </div>
+
+      <p
+        v-if="contacto.error"
+        id="anuncio-contacto-error"
+        class="pl-field__error"
+        role="alert"
+      >
+        <i class="bi bi-exclamation-circle" aria-hidden="true"></i>
+        {{ contacto.error }}
+      </p>
+
+      <div class="pl-form-acciones">
+        <button type="button" class="pl-btn pl-btn--secondary" @click="contacto = null">
+          Cancelar
+        </button>
+        <button type="submit" class="pl-btn pl-btn--primary" :disabled="contacto.enviando">
+          <span v-if="contacto.enviando" class="spinner-border spinner-border-sm" aria-hidden="true"></span>
+          <i v-else class="bi bi-send" aria-hidden="true"></i>
+          {{ contacto.enviando ? 'Enviando…' : 'Enviar y abrir chat' }}
+        </button>
+      </div>
+    </form>
+  </ModalFormulario>
 
   <ModalAviso v-if="aviso" :mensaje="aviso" @cerrar="aviso = null" />
 </template>
@@ -812,8 +1293,54 @@ onMounted(async () => {
   margin-top: 1.25rem;
 }
 
+.anuncios-pestanas {
+  display: flex;
+  gap: 0.3rem;
+  margin-bottom: 1.25rem;
+  padding: 0.4rem;
+  overflow-x: auto;
+  border: 1px solid var(--pl-border);
+  border-radius: var(--pl-radius-lg);
+  background: var(--pl-surface);
+  box-shadow: var(--pl-shadow-sm);
+}
+
+.anuncios-pestana {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  min-height: 44px;
+  padding: 0.6rem 0.9rem;
+  border: 1px solid transparent;
+  border-radius: var(--pl-radius-md);
+  color: var(--pl-muted);
+  background: transparent;
+  font-size: 0.9rem;
+  font-weight: 700;
+  white-space: nowrap;
+  transition: background var(--pl-duration-fast) var(--pl-ease-standard), color var(--pl-duration-fast) var(--pl-ease-standard), border-color var(--pl-duration-fast) var(--pl-ease-standard);
+}
+
+.anuncios-pestana:hover {
+  color: var(--pl-ink);
+  background: var(--pl-surface-soft);
+}
+
+.anuncios-pestana.is-active {
+  color: var(--pl-primary-ink);
+  background: rgba(var(--pl-primary-rgb), 0.1);
+  border-color: rgba(var(--pl-primary-rgb), 0.22);
+}
+
 .anuncios-resultados {
   scroll-margin-top: 88px;
+}
+
+.anuncios-resultados > section:focus-visible {
+  outline: 3px solid rgba(var(--pl-primary-rgb), 0.24);
+  outline-offset: 3px;
 }
 
 .resultados-count {
@@ -860,6 +1387,73 @@ onMounted(async () => {
   display: flex;
   justify-content: center;
   margin-top: 1.5rem;
+}
+
+.recomendados-cabecera {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+
+.recomendados-cabecera .pl-lead {
+  margin-bottom: 0;
+}
+
+.recomendacion {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.recomendacion > :deep(.anuncio-card) {
+  flex: 1 1 auto;
+  margin: 0;
+}
+
+.recomendacion__explicacion {
+  margin-top: 0.55rem;
+  padding: 0.7rem 0.9rem;
+  border: 1px solid var(--pl-border);
+  border-radius: var(--pl-radius-md);
+  background: var(--pl-surface-soft);
+  font-size: 0.82rem;
+}
+
+.recomendacion__afinidad {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin: 0;
+  color: var(--pl-primary-ink);
+  font-weight: 750;
+}
+
+.recomendacion__razones {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem 0.85rem;
+  margin: 0.45rem 0 0;
+  padding: 0;
+  list-style: none;
+  color: var(--pl-muted);
+}
+
+.recomendacion__razones li {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.recomendacion__razones i {
+  color: var(--pl-primary-ink);
+}
+
+.recomendacion__sin-razones {
+  margin: 0.4rem 0 0;
+  color: var(--pl-muted);
 }
 
 .anuncios-mios {

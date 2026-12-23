@@ -1,8 +1,17 @@
 <script setup lang="ts">
+import { computed } from 'vue'
+import {
+  claseEstadoRp,
+  etiquetasEstadoRp,
+  estadoRpEfectivo,
+  textoPlanoEstadoRp,
+  type EstadoRpPersonaje,
+} from '../pages/Personajes/estadoRp'
+
 const BASE_URL = import.meta.env.VITE_API_URL
 const AVATAR_DEFECTO = `${BASE_URL}/images/AVATAR.png`
 
-defineProps<{
+const props = defineProps<{
   personaje: {
     idPersonaje: number
     nombre: string
@@ -12,8 +21,13 @@ defineProps<{
     edadPersonaje: number | null
     avatar: string | null
     trasfondo: string | null
+    estadoRp?: EstadoRpPersonaje | null
+    mensajeEstadoRp?: string | null
   }
 }>()
+
+const estadoRp = computed(() => estadoRpEfectivo(props.personaje.estadoRp))
+const mensajeEstadoRp = computed(() => textoPlanoEstadoRp(props.personaje.mensajeEstadoRp ?? ''))
 
 function avatarUrl(avatar: string | null | undefined): string {
   if (!avatar || avatar.includes('AVATAR.png')) {
@@ -59,6 +73,10 @@ function usarAvatarDefecto(event: Event) {
     </h2>
 
     <ul class="personaje-card__meta">
+      <li class="personaje-card__estado-rp" :class="claseEstadoRp(estadoRp)">
+        <i class="bi bi-broadcast-pin" aria-hidden="true"></i>
+        {{ etiquetasEstadoRp[estadoRp] }}
+      </li>
       <li v-if="personaje.genero">
         <i class="bi bi-gender-ambiguous" aria-hidden="true"></i>
         {{ personaje.genero }}
@@ -78,6 +96,7 @@ function usarAvatarDefecto(event: Event) {
     </ul>
 
     <div class="personaje-card__content">
+      <p v-if="mensajeEstadoRp" class="personaje-card__mensaje-rp">{{ mensajeEstadoRp }}</p>
       <div
         v-if="personaje.trasfondo"
         class="personaje-card__trasfondo"
@@ -217,6 +236,24 @@ function usarAvatarDefecto(event: Event) {
 .personaje-card__meta i {
   color: var(--pl-primary-ink);
   font-size: 0.9em;
+}
+
+.personaje-card__estado-rp.pl-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.22rem 0.55rem;
+  border-radius: 999px;
+  font-size: 0.76rem;
+  font-weight: 700;
+}
+
+.personaje-card__mensaje-rp {
+  margin: 0 0 0.55rem;
+  color: var(--pl-primary-ink);
+  font-size: 0.82rem;
+  font-weight: 650;
+  overflow-wrap: anywhere;
 }
 
 .personaje-card__content {

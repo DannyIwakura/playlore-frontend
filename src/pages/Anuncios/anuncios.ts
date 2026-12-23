@@ -1,3 +1,5 @@
+import { esEstadoRpValido, type EstadoRpPersonaje } from '../Personajes/estadoRp'
+
 /**
  * Tipos y utilidades puras de la pantalla «Anuncios RP».
  *
@@ -11,6 +13,10 @@ export interface AnuncioCategoriaDTO {
   nombre: string
   tipo: string
 }
+
+export type TipoEscenaAnuncio = 'ONE_SHOT' | 'CAMPANA' | 'CASUAL'
+export type RitmoAnuncio = 'LENTO' | 'MEDIO' | 'RAPIDO'
+export type FormatoAnuncio = 'TEXTO' | 'CHAT' | 'VOZ' | 'MIXTO'
 
 export interface AnuncioDTO {
   idAnuncio: number
@@ -26,12 +32,73 @@ export interface AnuncioDTO {
   edadPersonaje: number | null
   online: boolean
   usuarioId: number
+  tipoEscena: TipoEscenaAnuncio | null
+  ritmo: RitmoAnuncio | null
+  formato: FormatoAnuncio | null
+  busco: string | null
+  disponibilidad: string | null
+  zonaHoraria: string | null
+  guardado: boolean
+  contactos: number
+  estadoRp?: EstadoRpPersonaje | null
+  mensajeEstadoRp?: string | null
   categorias: AnuncioCategoriaDTO[]
+}
+
+export interface GuardadoRespuestaDTO {
+  anuncioId: number
+  guardado: boolean
+  totalGuardados: number
+}
+
+export interface ContactoAnuncioRespuestaDTO {
+  anuncioId: number
+  personajeDestinoId: number
+  conversacionPersonajeId: number
+  mensajeId: number
+  contactos: number
 }
 
 export interface AnunciosRespuestaDTO {
   anuncios: AnuncioDTO[]
   hayMas: boolean
+}
+
+/** F14: ranking explicable de anuncios, nunca de personas. */
+export interface AnuncioRecomendadoDTO {
+  anuncio: AnuncioDTO
+  score: number
+  razones: string[]
+}
+
+/** Tope del backend para `/anuncios/recomendados`. */
+export const MAX_RECOMENDADOS = 20
+
+/** Normaliza la respuesta y descarta entradas sin anuncio válido o razones vacías. */
+export function normalizarRecomendados(datos: unknown): AnuncioRecomendadoDTO[] {
+  if (!Array.isArray(datos)) return []
+  const vistos = new Set<number>()
+  const resultado: AnuncioRecomendadoDTO[] = []
+  for (const entrada of datos) {
+    if (!entrada || typeof entrada !== 'object') continue
+    const item = entrada as { anuncio?: unknown; score?: unknown; razones?: unknown }
+    const anuncio = item.anuncio
+    if (!anuncio || typeof anuncio !== 'object') continue
+    const dto = anuncio as AnuncioDTO
+    if (!Number.isSafeInteger(dto.idAnuncio) || dto.idAnuncio <= 0 || vistos.has(dto.idAnuncio)) continue
+    vistos.add(dto.idAnuncio)
+    const scoreBruto = typeof item.score === 'number' && Number.isFinite(item.score) ? item.score : 0
+    const score = Math.min(Math.max(Math.round(scoreBruto), 0), 100)
+    const razones = Array.isArray(item.razones)
+      ? [...new Set(item.razones.filter(
+          (r): r is string => typeof r === 'string' && r.trim().length > 0,
+        ).map((r) => r.trim()))]
+      : []
+    resultado.push({ anuncio: dto, score, razones })
+  }
+  return resultado
+    .sort((a, b) => b.score - a.score || a.anuncio.idAnuncio - b.anuncio.idAnuncio)
+    .slice(0, MAX_RECOMENDADOS)
 }
 
 export interface FiltrosAnuncios {
@@ -44,6 +111,126 @@ export interface FiltrosAnuncios {
   edadMax: number | string | null
   categoriaIds: number[]
   soloOnline: boolean
+  tipoEscena: TipoEscenaAnuncio | ''
+  ritmo: RitmoAnuncio | ''
+  formato: FormatoAnuncio | ''
+  estadoRp: EstadoRpPersonaje | ''
+  soloBuscandoRol: boolean
+}
+
+export type OpcionEnumerada<T extends string> = {
+  value: T | ''
+  label: string
+}
+
+export const opcionesTipoEscena: OpcionEnumerada<TipoEscenaAnuncio>[] = [
+  { value: '', label: 'Cualquiera' },
+  { value: 'ONE_SHOT', label: 'One-shot' },
+  { value: 'CAMPANA', label: 'Campaña' },
+  { value: 'CASUAL', label: 'Casual' },
+]
+
+export const opcionesRitmo: OpcionEnumerada<RitmoAnuncio>[] = [
+  { value: '', label: 'Cualquiera' },
+  { value: 'LENTO', label: 'Lento' },
+  { value: 'MEDIO', label: 'Medio' },
+  { value: 'RAPIDO', label: 'Rápido' },
+]
+
+export const opcionesFormato: OpcionEnumerada<FormatoAnuncio>[] = [
+  { value: '', label: 'Cualquiera' },
+  { value: 'TEXTO', label: 'Texto' },
+  { value: 'CHAT', label: 'Chat' },
+  { value: 'VOZ', label: 'Voz' },
+  { value: 'MIXTO', label: 'Mixto' },
+]
+
+export const etiquetasTipoEscena: Record<TipoEscenaAnuncio, string> = {
+  ONE_SHOT: 'One-shot',
+  CAMPANA: 'Campaña',
+  CASUAL: 'Casual',
+}
+
+export const etiquetasRitmo: Record<RitmoAnuncio, string> = {
+  LENTO: 'Lento',
+  MEDIO: 'Medio',
+  RAPIDO: 'Rápido',
+}
+
+export const etiquetasFormato: Record<FormatoAnuncio, string> = {
+  TEXTO: 'Texto',
+  CHAT: 'Chat',
+  VOZ: 'Voz',
+  MIXTO: 'Mixto',
+}
+
+export const MAX_BUSCO = 280
+export const MAX_DISPONIBILIDAD = 280
+export const MAX_ZONA_HORARIA = 60
+export const MAX_MENSAJE_CONTACTO = 500
+
+/** Campos estructurados opcionales del formulario compartido de anuncios. */
+export interface EditorAnuncio {
+  tipoEscena: TipoEscenaAnuncio | ''
+  ritmo: RitmoAnuncio | ''
+  formato: FormatoAnuncio | ''
+  busco: string
+  disponibilidad: string
+  zonaHoraria: string
+}
+
+export function editorAnuncioVacio(): EditorAnuncio {
+  return { tipoEscena: '', ritmo: '', formato: '', busco: '', disponibilidad: '', zonaHoraria: '' }
+}
+
+export function editorDesdeAnuncio(anuncio: AnuncioDTO): EditorAnuncio {
+  return {
+    tipoEscena: anuncio.tipoEscena ?? '',
+    ritmo: anuncio.ritmo ?? '',
+    formato: anuncio.formato ?? '',
+    busco: anuncio.busco ?? '',
+    disponibilidad: anuncio.disponibilidad ?? '',
+    zonaHoraria: anuncio.zonaHoraria ?? '',
+  }
+}
+
+function esValorValido<T extends string>(valor: string, opciones: readonly OpcionEnumerada<T>[]): valor is T {
+  return opciones.some((opcion) => opcion.value === valor && valor !== '')
+}
+
+/** Devuelve un mensaje de error si algún campo opcional excede los límites o no es válido. */
+export function validarCamposOpcionales(editor: EditorAnuncio): string | null {
+  if (editor.tipoEscena && !esValorValido(editor.tipoEscena, opcionesTipoEscena)) {
+    return 'Selecciona un tipo de escena válido.'
+  }
+  if (editor.ritmo && !esValorValido(editor.ritmo, opcionesRitmo)) {
+    return 'Selecciona un ritmo válido.'
+  }
+  if (editor.formato && !esValorValido(editor.formato, opcionesFormato)) {
+    return 'Selecciona un formato válido.'
+  }
+  if (editor.busco.trim().length > MAX_BUSCO) {
+    return `«Qué buscas» no puede superar ${MAX_BUSCO} caracteres.`
+  }
+  if (editor.disponibilidad.trim().length > MAX_DISPONIBILIDAD) {
+    return `La disponibilidad no puede superar ${MAX_DISPONIBILIDAD} caracteres.`
+  }
+  if (editor.zonaHoraria.trim().length > MAX_ZONA_HORARIA) {
+    return `La zona horaria no puede superar ${MAX_ZONA_HORARIA} caracteres.`
+  }
+  return null
+}
+
+/** Normaliza los campos opcionales para enviarlos al backend (`null` si están vacíos). */
+export function datosOpcionalesDesdeEditor(editor: EditorAnuncio) {
+  return {
+    tipoEscena: editor.tipoEscena || null,
+    ritmo: editor.ritmo || null,
+    formato: editor.formato || null,
+    busco: editor.busco.trim() || null,
+    disponibilidad: editor.disponibilidad.trim() || null,
+    zonaHoraria: editor.zonaHoraria.trim() || null,
+  }
 }
 
 export interface CategoriaAnuncio {
@@ -71,6 +258,11 @@ export function filtrosAnunciosVacios(): FiltrosAnuncios {
     edadMax: null,
     categoriaIds: [],
     soloOnline: true,
+    tipoEscena: '',
+    ritmo: '',
+    formato: '',
+    estadoRp: '',
+    soloBuscandoRol: false,
   }
 }
 
@@ -142,6 +334,22 @@ export function mapearFiltrosAParams(
   if (excluidos.length > 0) params.excluirIds = excluidos
 
   if (filtros.soloOnline) params.soloOnline = true
+
+  if (filtros.tipoEscena && esValorValido(filtros.tipoEscena, opcionesTipoEscena)) {
+    params.tipoEscena = filtros.tipoEscena
+  }
+  if (filtros.ritmo && esValorValido(filtros.ritmo, opcionesRitmo)) {
+    params.ritmo = filtros.ritmo
+  }
+  if (filtros.formato && esValorValido(filtros.formato, opcionesFormato)) {
+    params.formato = filtros.formato
+  }
+  if (filtros.estadoRp && esEstadoRpValido(filtros.estadoRp)) {
+    params.estadoRp = filtros.estadoRp
+  }
+  if (filtros.soloBuscandoRol) {
+    params.soloBuscandoRol = true
+  }
 
   return params
 }
