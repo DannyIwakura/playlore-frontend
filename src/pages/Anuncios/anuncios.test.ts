@@ -2,13 +2,20 @@ import { describe, expect, it } from 'vitest'
 import {
   combinarLoteAnuncios,
   contenidoPlano,
+  datosOpcionalesDesdeEditor,
+  editorAnuncioVacio,
+  editorDesdeAnuncio,
   edadInvalida,
   filtrosAnunciosVacios,
   idsExcluidos,
   idsNumericos,
   mapearFiltrosAParams,
   serializarParamsAnuncios,
+  validarCamposOpcionales,
+  MAX_BUSCO,
+  MAX_DISPONIBILIDAD,
   MAX_EXCLUIDOS,
+  MAX_ZONA_HORARIA,
   TAMANIO_LOTE,
   type AnuncioDTO,
   type FiltrosAnuncios,
@@ -29,6 +36,14 @@ function anuncio(idAnuncio: number): AnuncioDTO {
     edadPersonaje: null,
     online: true,
     usuarioId: 1,
+    tipoEscena: null,
+    ritmo: null,
+    formato: null,
+    busco: null,
+    disponibilidad: null,
+    zonaHoraria: null,
+    guardado: false,
+    contactos: 0,
     categorias: [],
   }
 }
@@ -39,7 +54,7 @@ function filtros(parciales: Partial<FiltrosAnuncios> = {}): FiltrosAnuncios {
 
 describe('anuncios (utilidades puras)', () => {
   describe('filtrosAnunciosVacios', () => {
-    it('activa «solo conectados» por defecto', () => {
+    it('activa «solo conectados» por defecto y deja vacíos los filtros F12', () => {
       expect(filtrosAnunciosVacios()).toEqual({
         nombre: '',
         genero: '',
@@ -49,6 +64,9 @@ describe('anuncios (utilidades puras)', () => {
         edadMax: null,
         categoriaIds: [],
         soloOnline: true,
+        tipoEscena: '',
+        ritmo: '',
+        formato: '',
       })
     })
   })
@@ -111,6 +129,32 @@ describe('anuncios (utilidades puras)', () => {
       })
     })
 
+    it('envía los filtros estructurados F12 solo cuando son válidos', () => {
+      const params = mapearFiltrosAParams(
+        filtros({
+          tipoEscena: 'CAMPANA',
+          ritmo: 'LENTO',
+          formato: 'VOZ',
+        }),
+      )
+      expect(params).toMatchObject({
+        tipoEscena: 'CAMPANA',
+        ritmo: 'LENTO',
+        formato: 'VOZ',
+      })
+
+      const invalidos = mapearFiltrosAParams(
+        filtros({
+          tipoEscena: 'OTRO' as unknown as 'ONE_SHOT',
+          ritmo: '' ,
+          formato: 'VOZ',
+        }),
+      )
+      expect(invalidos).not.toHaveProperty('tipoEscena')
+      expect(invalidos).not.toHaveProperty('ritmo')
+      expect(invalidos.formato).toBe('VOZ')
+    })
+
     it('añade los ids ya vistos como lista segura y recortada', () => {
       const params = mapearFiltrosAParams(
         filtros(),
@@ -132,13 +176,14 @@ describe('anuncios (utilidades puras)', () => {
   describe('serializarParamsAnuncios', () => {
     it('repite la clave de las listas, sin los corchetes que añade Axios', () => {
       const params = mapearFiltrosAParams(
-        filtros({ categoriaIds: [1, 2] }),
+        filtros({ categoriaIds: [1, 2], tipoEscena: 'CASUAL' }),
         [7, 8],
       )
       const query = serializarParamsAnuncios(params)
 
       expect(query).toContain('categoriaIds=1&categoriaIds=2')
       expect(query).toContain('excluirIds=7&excluirIds=8')
+      expect(query).toContain('tipoEscena=CASUAL')
       expect(query).not.toContain('%5B%5D')
       expect(query).toContain('soloOnline=true')
       expect(query).toContain('size=9')
@@ -166,6 +211,82 @@ describe('anuncios (utilidades puras)', () => {
       const resultado = combinarLoteAnuncios([], [anuncio(7)], false)
       expect(resultado.hayMas).toBe(false)
       expect(idsExcluidos(resultado.anuncios)).toEqual([7])
+    })
+  })
+
+  describe('campos opcionales del editor F12', () => {
+    it('nace vacío y se rellena desde un anuncio existente', () => {
+      expect(editorAnuncioVacio()).toEqual({
+        tipoEscena: '',
+        ritmo: '',
+        formato: '',
+        busco: '',
+        disponibilidad: '',
+        zonaHoraria: '',
+      })
+      const base = {
+        ...anuncio(1),
+        tipoEscena: 'ONE_SHOT' as const,
+        ritmo: 'RAPIDO' as const,
+        formato: 'CHAT' as const,
+        busco: 'Compañeros',
+        disponibilidad: 'Tardes',
+        zonaHoraria: 'CET',
+      }
+      expect(editorDesdeAnuncio(base)).toEqual({
+        tipoEscena: 'ONE_SHOT',
+        ritmo: 'RAPIDO',
+        formato: 'CHAT',
+        busco: 'Compañeros',
+        disponibilidad: 'Tardes',
+        zonaHoraria: 'CET',
+      })
+    })
+
+    it('normaliza los campos vacíos a null y recorta espacios', () => {
+      expect(datosOpcionalesDesdeEditor(editorAnuncioVacio())).toEqual({
+        tipoEscena: null,
+        ritmo: null,
+        formato: null,
+        busco: null,
+        disponibilidad: null,
+        zonaHoraria: null,
+      })
+      expect(datosOpcionalesDesdeEditor({
+        tipoEscena: 'CASUAL',
+        ritmo: '',
+        formato: 'TEXTO',
+        busco: '  Alguien para explorar  ',
+        disponibilidad: '   ',
+        zonaHoraria: 'UTC+2',
+      })).toEqual({
+        tipoEscena: 'CASUAL',
+        ritmo: null,
+        formato: 'TEXTO',
+        busco: 'Alguien para explorar',
+        disponibilidad: null,
+        zonaHoraria: 'UTC+2',
+      })
+    })
+
+    it('rechaza enum inválido o textos que superen los límites', () => {
+      expect(validarCamposOpcionales(editorAnuncioVacio())).toBeNull()
+      expect(validarCamposOpcionales({
+        ...editorAnuncioVacio(),
+        tipoEscena: 'INVALIDO' as unknown as 'ONE_SHOT',
+      })).toContain('tipo de escena')
+      expect(validarCamposOpcionales({
+        ...editorAnuncioVacio(),
+        busco: 'a'.repeat(MAX_BUSCO + 1),
+      })).toContain(`${MAX_BUSCO}`)
+      expect(validarCamposOpcionales({
+        ...editorAnuncioVacio(),
+        disponibilidad: 'a'.repeat(MAX_DISPONIBILIDAD + 1),
+      })).toContain(`${MAX_DISPONIBILIDAD}`)
+      expect(validarCamposOpcionales({
+        ...editorAnuncioVacio(),
+        zonaHoraria: 'a'.repeat(MAX_ZONA_HORARIA + 1),
+      })).toContain(`${MAX_ZONA_HORARIA}`)
     })
   })
 

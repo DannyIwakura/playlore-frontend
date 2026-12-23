@@ -4,6 +4,7 @@ import ModalAviso from './ModalAviso.vue'
 import ModalConfirmacion from './ModalConfirmacion.vue'
 import ModalFormulario from './ModalFormulario.vue'
 import RichTextEditor from './RichTextEditor.vue'
+import CamposAnuncio from './CamposAnuncio.vue'
 import TarjetaAnuncio from './TarjetaAnuncio.vue'
 import { anunciosApi } from '../services/anunciosApi'
 import { MAX_ANUNCIOS_ACTIVOS, type AnuncioDTO } from '../pages/Anuncios/anuncios'
@@ -72,6 +73,7 @@ const {
   aviso,
   abrirEditor,
   cerrarEditor,
+  actualizarCampos,
   guardar,
   cambiarActivo,
   pedirEliminar,
@@ -192,6 +194,8 @@ onMounted(cargarAnuncios)
         </div>
         <p v-if="errorCategorias" class="pl-field__hint">{{ errorCategorias }}</p>
       </fieldset>
+
+      <CamposAnuncio :editor="editor" @actualizar="actualizarCampos" />
 
       <p v-if="errorEditor" class="pl-alert pl-alert--danger mb-0" role="alert">
         <i class="bi bi-exclamation-circle-fill" aria-hidden="true"></i>{{ errorEditor }}
