@@ -218,6 +218,50 @@ describe('PerfilPersonajeView', () => {
     expect(w.findAll('button').some((b) => b.text().includes('Ver perfil del jugador'))).toBe(false)
   })
 
+  it('muestra el estado RP del personaje y permite cambiarlo', async () => {
+    vi.mocked(api.get).mockImplementation((url: string) => {
+      if (url === '/personajes/12') {
+        return Promise.resolve({
+          data: {
+            ...PERSONAJE,
+            estadoRp: 'BUSCANDO_ROL',
+            mensajeEstadoRp: 'Busco grupo para campaña',
+          },
+        })
+      }
+      if (url === '/usuarios/9') return Promise.resolve({ data: { ...PROPIETARIO } })
+      return Promise.resolve({ data: [] })
+    })
+    vi.mocked(api.put).mockResolvedValue({
+      data: {
+        ...PERSONAJE,
+        estadoRp: 'EN_ESCENA',
+        mensajeEstadoRp: null,
+      },
+    })
+
+    const w = montar()
+    await flushPromises()
+
+    expect(w.find('.perfil-estado-rp-mensaje').text()).toBe('Busco grupo para campaña')
+    expect(w.findAll('.perfil-pildoras .pl-status-pill').some((p) => p.text().includes('Buscando rol')))
+      .toBe(true)
+
+    const boton = w.findAll('button').find((b) => b.text().includes('Cambiar estado RP'))!
+    await boton.trigger('click')
+    await w.find('#estado-rp-select').setValue('EN_ESCENA')
+    await w.find('#estado-rp-mensaje').setValue('   ')
+    await w.find('#form-estado-rp').trigger('submit')
+    await flushPromises()
+
+    expect(api.put).toHaveBeenCalledWith('/personajes/12/estado-rp', {
+      estadoRp: 'EN_ESCENA',
+      mensajeEstadoRp: null,
+    })
+    expect(w.text()).toContain('En escena')
+    expect(w.find('.perfil-estado-rp-mensaje').exists()).toBe(false)
+  })
+
   it('en modo modal muestra cabecera con cierre y no pinta NavBar ni Footer', async () => {
     const w = montar({ personajeId: 12, modoModal: true })
     await flushPromises()

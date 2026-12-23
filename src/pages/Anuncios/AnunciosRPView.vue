@@ -14,6 +14,7 @@ import api from '../../services/api'
 import { userStore } from '../../store/userStore'
 import { enfocarPrimerError } from '../../composables/useFocoPrimerError'
 import { indicePestanaParaTecla } from '../../composables/usePestanas'
+import { opcionesEstadoRp } from '../Personajes/estadoRp'
 import {
   combinarLoteAnuncios,
   edadInvalida,
@@ -114,6 +115,8 @@ const filtrosActivos = computed(() => {
   if (actuales.tipoEscena) total++
   if (actuales.ritmo) total++
   if (actuales.formato) total++
+  if (actuales.estadoRp) total++
+  if (actuales.soloBuscandoRol) total++
   return total
 })
 
@@ -204,6 +207,15 @@ async function cargarMas() {
   } finally {
     cargandoMas.value = false
   }
+}
+
+// `soloBuscandoRol` equivale a `estadoRp=BUSCANDO_ROL` en el backend.
+function onCambiarEstadoRp() {
+  if (filtros.value.estadoRp) filtros.value.soloBuscandoRol = false
+}
+
+function onCambiarSoloBuscandoRol() {
+  if (filtros.value.soloBuscandoRol) filtros.value.estadoRp = ''
 }
 
 function limpiarFiltros() {
@@ -586,6 +598,38 @@ onMounted(async () => {
                   {{ opcion.label }}
                 </option>
               </select>
+            </div>
+
+            <div class="filtro">
+              <label class="form-label" for="anuncio-filtro-estado-rp">Estado RP</label>
+              <select
+                id="anuncio-filtro-estado-rp"
+                v-model="filtros.estadoRp"
+                class="form-select"
+                @change="onCambiarEstadoRp"
+              >
+                <option value="">Cualquiera</option>
+                <option v-for="opcion in opcionesEstadoRp" :key="opcion.value" :value="opcion.value">
+                  {{ opcion.label }}
+                </option>
+              </select>
+            </div>
+
+            <div class="filtro">
+              <span class="form-label d-block">Señal rápida</span>
+              <div class="form-check form-switch">
+                <input
+                  id="anuncio-filtro-solo-buscando-rol"
+                  v-model="filtros.soloBuscandoRol"
+                  class="form-check-input"
+                  type="checkbox"
+                  role="switch"
+                  @change="onCambiarSoloBuscandoRol"
+                />
+                <label class="form-check-label" for="anuncio-filtro-solo-buscando-rol">
+                  Solo buscando rol
+                </label>
+              </div>
             </div>
 
             <div class="filtro">

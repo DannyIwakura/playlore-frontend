@@ -12,6 +12,18 @@ import api from '../../services/api'
 import { userStore } from '../../store/userStore'
 import { indicePestanaParaTecla } from '../../composables/usePestanas'
 import { enfocarPrimerError } from '../../composables/useFocoPrimerError'
+import {
+  claseEstadoRp,
+  etiquetasEstadoRp,
+  estadoRpEfectivo,
+  MAX_MENSAJE_ESTADO_RP,
+  mensajeEstadoRpDesdeEditor,
+  opcionesEstadoRp,
+  textoPlanoEstadoRp,
+  validarMensajeEstadoRp,
+  type EstadoRpPersonaje,
+} from './estadoRp'
+import { mensajeErrorApi } from '../Anuncios/anuncios'
 import defaultAvatar from '../../assets/img/AVATAR.png'
 
 const BASE_URL = import.meta.env.VITE_API_URL
@@ -41,6 +53,8 @@ interface PerfilPersonajeDTO {
   fechaCreacion: string
   fechaModificacion: string
   estadoPersonaje?: 'ACTIVO' | 'INACTIVO' | 'DESACTIVADO'
+  estadoRp?: EstadoRpPersonaje | null
+  mensajeEstadoRp?: string | null
   userId: number
 }
 
@@ -89,6 +103,59 @@ const puedeModerarPersonaje = computed(() => {
 
 const estaDesactivado = computed(() => personaje.value?.estadoPersonaje === 'DESACTIVADO')
 const bloqueadoParaMi = computed(() => estaDesactivado.value && !puedeModerarPersonaje.value)
+
+// --- Estado RP (F13) ---
+const estadoRpActual = computed(() => estadoRpEfectivo(personaje.value?.estadoRp))
+const mensajeEstadoRpActual = computed(() =>
+  textoPlanoEstadoRp(personaje.value?.mensajeEstadoRp ?? ''),
+)
+const puedeCambiarEstadoRp = computed(() =>
+  Boolean(personaje.value && (esMiPersonaje.value || puedeModerarPersonaje.value)),
+)
+
+const modalEstadoRp = ref(false)
+const estadoRpEditor = reactive<{ estadoRp: EstadoRpPersonaje; mensajeEstadoRp: string }>({
+  estadoRp: 'DISPONIBLE',
+  mensajeEstadoRp: '',
+})
+const errorEstadoRp = ref<string | null>(null)
+const guardandoEstadoRp = ref(false)
+
+function abrirEstadoRp() {
+  if (!personaje.value) return
+  estadoRpEditor.estadoRp = estadoRpActual.value
+  estadoRpEditor.mensajeEstadoRp = mensajeEstadoRpActual.value
+  errorEstadoRp.value = null
+  modalEstadoRp.value = true
+}
+
+async function guardarEstadoRp() {
+  if (!personaje.value || guardandoEstadoRp.value) return
+  const error = validarMensajeEstadoRp(estadoRpEditor.mensajeEstadoRp)
+  if (error) {
+    errorEstadoRp.value = error
+    return
+  }
+
+  guardandoEstadoRp.value = true
+  errorEstadoRp.value = null
+  try {
+    const { data } = await api.put<PerfilPersonajeDTO>(
+      `/personajes/${personaje.value.idPersonaje}/estado-rp`,
+      {
+        estadoRp: estadoRpEditor.estadoRp,
+        mensajeEstadoRp: mensajeEstadoRpDesdeEditor(estadoRpEditor.mensajeEstadoRp),
+      },
+    )
+    personaje.value = { ...personaje.value, ...data }
+    modalEstadoRp.value = false
+    aviso.value = 'Estado RP actualizado.'
+  } catch (e) {
+    errorEstadoRp.value = mensajeErrorApi(e, 'No pudimos actualizar el estado RP. Inténtalo de nuevo.')
+  } finally {
+    guardandoEstadoRp.value = false
+  }
+}
 
 const conectadoAhora = computed(() => {
   const fecha = usuario.value?.ultimaConexion
@@ -499,7 +566,14 @@ watch(
                     <i class="bi bi-slash-circle" aria-hidden="true"></i>
                     Desactivado
                   </span>
+                  <span class="pl-status-pill" :class="claseEstadoRp(estadoRpActual)">
+                    <i class="bi bi-broadcast-pin" aria-hidden="true"></i>
+                    {{ etiquetasEstadoRp[estadoRpActual] }}
+                  </span>
                 </div>
+                <p v-if="mensajeEstadoRpActual" class="perfil-estado-rp-mensaje">
+                  {{ mensajeEstadoRpActual }}
+                </p>
               </div>
 
               <dl class="perfil-datos">
@@ -548,6 +622,16 @@ watch(
               <!-- Las acciones no dependen de que cargue el propietario: si su
                    peticion falla, denunciar y moderar deben seguir disponibles. -->
               <div class="perfil-acciones" :class="{ 'perfil-acciones--suelta': !usuario }">
+                <button
+                  v-if="puedeCambiarEstadoRp"
+                  type="button"
+                  class="pl-btn pl-btn--secondary"
+                  @click="abrirEstadoRp"
+                >
+                  <i class="bi bi-broadcast" aria-hidden="true"></i>
+                  Cambiar estado RP
+                </button>
+
                 <template v-if="!esMiPersonaje">
                   <button
                     v-if="usuario"
@@ -831,6 +915,65 @@ watch(
     @cancelar="confirmacionDesactivar = false"
   />
 
+  <ModalFormulario
+    v-if="modalEstadoRp"
+    titulo="Estado RP del personaje"
+    ancho="md"
+    @cerrar="modalEstadoRp = false"
+  >
+    <form id="form-estado-rp" novalidate @submit.prevent="guardarEstadoRp()">
+      <p class="pl-field__hint">
+        Indica a quién está disponible este personaje para rolear. El mensaje es opcional y se muestra
+        como texto plano.
+      </p>
+
+      <div class="pl-field">
+        <label class="form-label" for="estado-rp-select">Estado</label>
+        <select
+          id="estado-rp-select"
+          v-model="estadoRpEditor.estadoRp"
+          class="form-select"
+          @change="errorEstadoRp = null"
+        >
+          <option v-for="opcion in opcionesEstadoRp" :key="opcion.value" :value="opcion.value">
+            {{ opcion.label }}
+          </option>
+        </select>
+      </div>
+
+      <div class="pl-field">
+        <label class="form-label" for="estado-rp-mensaje">Mensaje (opcional)</label>
+        <textarea
+          id="estado-rp-mensaje"
+          v-model="estadoRpEditor.mensajeEstadoRp"
+          class="form-control"
+          rows="3"
+          :maxlength="MAX_MENSAJE_ESTADO_RP"
+          :aria-invalid="errorEstadoRp ? 'true' : undefined"
+          :aria-describedby="errorEstadoRp ? 'estado-rp-error' : undefined"
+          @input="errorEstadoRp = null"
+        ></textarea>
+        <p class="pl-field__hint">Hasta {{ MAX_MENSAJE_ESTADO_RP }} caracteres.</p>
+      </div>
+
+      <p v-if="errorEstadoRp" id="estado-rp-error" class="pl-field__error" role="alert">
+        <i class="bi bi-exclamation-circle" aria-hidden="true"></i>
+        {{ errorEstadoRp }}
+      </p>
+
+      <div class="pl-form-acciones">
+        <button type="button" class="pl-btn pl-btn--secondary" @click="modalEstadoRp = false">
+          Cancelar
+        </button>
+        <button type="submit" class="pl-btn pl-btn--primary" :disabled="guardandoEstadoRp">
+          <span v-if="guardandoEstadoRp" class="spinner-border spinner-border-sm" aria-hidden="true"></span>
+          <i v-else class="bi bi-check2" aria-hidden="true"></i>
+          {{ guardandoEstadoRp ? 'Guardando…' : 'Guardar estado' }}
+        </button>
+      </div>
+    </form>
+  </ModalFormulario>
+
   <ModalAviso v-if="aviso" :mensaje="aviso" @cerrar="aviso = null" />
 </template>
 
@@ -889,6 +1032,13 @@ watch(
   display: flex;
   flex-wrap: wrap;
   gap: 0.4rem;
+}
+
+.perfil-estado-rp-mensaje {
+  margin: 0.55rem 0 0;
+  color: var(--pl-muted);
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
 }
 
 /* ---- Datos ---- */
