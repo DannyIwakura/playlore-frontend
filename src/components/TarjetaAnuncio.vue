@@ -8,6 +8,12 @@ import {
   etiquetasTipoEscena,
   type AnuncioDTO,
 } from '../pages/Anuncios/anuncios'
+import {
+  claseEstadoRp,
+  etiquetasEstadoRp,
+  estadoRpEfectivo,
+  textoPlanoEstadoRp,
+} from '../pages/Personajes/estadoRp'
 
 const props = withDefaults(
   defineProps<{
@@ -41,6 +47,9 @@ const rasgos = computed(() => {
     anuncio.formato ? etiquetasFormato[anuncio.formato] : null,
   ].filter((texto): texto is string => Boolean(texto))
 })
+
+const estadoRp = computed(() => estadoRpEfectivo(props.anuncio.estadoRp))
+const mensajeEstadoRp = computed(() => textoPlanoEstadoRp(props.anuncio.mensajeEstadoRp ?? ''))
 
 const detalles = computed(() => {
   const anuncio = props.anuncio
@@ -84,7 +93,11 @@ function usarAvatarDefecto(event: Event) {
         <p class="anuncio-card__presencia">
           <OnlineStatusBadge :online="anuncio.online" size="sm" />
           <span>{{ anuncio.online ? 'En línea' : 'Desconectado' }}</span>
+          <span class="pl-status-pill anuncio-card__estado-rp" :class="claseEstadoRp(estadoRp)">
+            {{ etiquetasEstadoRp[estadoRp] }}
+          </span>
         </p>
+        <p v-if="mensajeEstadoRp" class="anuncio-card__mensaje-rp">{{ mensajeEstadoRp }}</p>
       </div>
 
       <span
@@ -238,11 +251,25 @@ function usarAvatarDefecto(event: Event) {
 
 .anuncio-card__presencia {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.35rem;
   margin: 0.2rem 0 0;
   color: var(--pl-muted);
   font-size: 0.78rem;
+}
+
+.anuncio-card__estado-rp {
+  padding: 0.15rem 0.45rem;
+  font-size: 0.76rem;
+}
+
+.anuncio-card__mensaje-rp {
+  margin: 0.35rem 0 0;
+  color: var(--pl-primary-ink);
+  font-size: 0.8rem;
+  font-weight: 650;
+  overflow-wrap: anywhere;
 }
 
 .anuncio-card__categorias {

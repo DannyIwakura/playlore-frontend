@@ -79,6 +79,17 @@ describe('TarjetaAnuncio (F12)', () => {
     expect(inactivo.find('button[aria-label*="Contactar con Aelin"]').exists()).toBe(false)
   })
 
+  it('muestra las señales sociales del personaje autor', () => {
+    const w = montar({
+      anuncio: anuncio({
+        estadoRp: 'BUSCANDO_ROL',
+        mensajeEstadoRp: 'Busco campaña larga',
+      }),
+    })
+    expect(w.find('.anuncio-card__estado-rp').text()).toBe('Buscando rol')
+    expect(w.find('.anuncio-card__mensaje-rp').text()).toBe('Busco campaña larga')
+  })
+
   it('no muestra acciones públicas en el perfil del personaje ni en anuncios propios', () => {
     const perfil = montar({ anuncio: anuncio(), accionesPublicas: false })
     expect(perfil.find('button[aria-label*="Contactar con Aelin"]').exists()).toBe(false)

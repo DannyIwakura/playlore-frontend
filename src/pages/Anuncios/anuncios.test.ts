@@ -54,7 +54,7 @@ function filtros(parciales: Partial<FiltrosAnuncios> = {}): FiltrosAnuncios {
 
 describe('anuncios (utilidades puras)', () => {
   describe('filtrosAnunciosVacios', () => {
-    it('activa «solo conectados» por defecto y deja vacíos los filtros F12', () => {
+    it('activa «solo conectados» por defecto y deja vacíos los filtros F12/F13', () => {
       expect(filtrosAnunciosVacios()).toEqual({
         nombre: '',
         genero: '',
@@ -67,6 +67,8 @@ describe('anuncios (utilidades puras)', () => {
         tipoEscena: '',
         ritmo: '',
         formato: '',
+        estadoRp: '',
+        soloBuscandoRol: false,
       })
     })
   })
@@ -153,6 +155,19 @@ describe('anuncios (utilidades puras)', () => {
       expect(invalidos).not.toHaveProperty('tipoEscena')
       expect(invalidos).not.toHaveProperty('ritmo')
       expect(invalidos.formato).toBe('VOZ')
+    })
+
+    it('añade estadoRp y soloBuscandoRol solo cuando son válidos', () => {
+      expect(mapearFiltrosAParams(filtros({
+        estadoRp: 'EN_ESCENA',
+        soloBuscandoRol: true,
+      }))).toMatchObject({ estadoRp: 'EN_ESCENA', soloBuscandoRol: true })
+
+      const invalido = mapearFiltrosAParams(filtros({
+        estadoRp: 'DESCONOCIDO' as unknown as 'DISPONIBLE',
+      }))
+      expect(invalido).not.toHaveProperty('estadoRp')
+      expect(invalido).not.toHaveProperty('soloBuscandoRol')
     })
 
     it('añade los ids ya vistos como lista segura y recortada', () => {

@@ -1,3 +1,5 @@
+import { esEstadoRpValido, type EstadoRpPersonaje } from '../Personajes/estadoRp'
+
 /**
  * Tipos y utilidades puras de la pantalla «Anuncios RP».
  *
@@ -38,6 +40,8 @@ export interface AnuncioDTO {
   zonaHoraria: string | null
   guardado: boolean
   contactos: number
+  estadoRp?: EstadoRpPersonaje | null
+  mensajeEstadoRp?: string | null
   categorias: AnuncioCategoriaDTO[]
 }
 
@@ -73,6 +77,8 @@ export interface FiltrosAnuncios {
   tipoEscena: TipoEscenaAnuncio | ''
   ritmo: RitmoAnuncio | ''
   formato: FormatoAnuncio | ''
+  estadoRp: EstadoRpPersonaje | ''
+  soloBuscandoRol: boolean
 }
 
 export type OpcionEnumerada<T extends string> = {
@@ -218,6 +224,8 @@ export function filtrosAnunciosVacios(): FiltrosAnuncios {
     tipoEscena: '',
     ritmo: '',
     formato: '',
+    estadoRp: '',
+    soloBuscandoRol: false,
   }
 }
 
@@ -298,6 +306,12 @@ export function mapearFiltrosAParams(
   }
   if (filtros.formato && esValorValido(filtros.formato, opcionesFormato)) {
     params.formato = filtros.formato
+  }
+  if (filtros.estadoRp && esEstadoRpValido(filtros.estadoRp)) {
+    params.estadoRp = filtros.estadoRp
+  }
+  if (filtros.soloBuscandoRol) {
+    params.soloBuscandoRol = true
   }
 
   return params

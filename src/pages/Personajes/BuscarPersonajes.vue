@@ -5,6 +5,7 @@ import Footer from '../../components/Footer.vue'
 import PaginadorComponent from '../../components/PaginadorComponent.vue'
 import TarjetaPersonaje from '../../components/TarjetaPersonaje.vue'
 import api from '../../services/api'
+import { opcionesEstadoRp, type EstadoRpPersonaje } from './estadoRp'
 
 interface Categoria {
   idCategoria: number
@@ -21,6 +22,8 @@ interface Personaje {
   edadPersonaje: number | null
   avatar: string | null
   trasfondo: string | null
+  estadoRp?: EstadoRpPersonaje | null
+  mensajeEstadoRp?: string | null
 }
 
 interface Filtros {
@@ -32,6 +35,8 @@ interface Filtros {
   edadMin: number | string | null
   edadMax: number | string | null
   categoriaId: number | null
+  estadoRp: EstadoRpPersonaje | ''
+  soloBuscandoRol: boolean
 }
 
 const TAMANIO_PAGINA = 9
@@ -43,6 +48,8 @@ const filtrosVacios = (): Filtros => ({
   edadMin: null,
   edadMax: null,
   categoriaId: null,
+  estadoRp: '',
+  soloBuscandoRol: false,
 })
 
 const filtros = ref<Filtros>(filtrosVacios())
@@ -73,6 +80,8 @@ const filtrosActivos = computed(() => {
   if (edadNumero(filtros.value.edadMin) !== null) total++
   if (edadNumero(filtros.value.edadMax) !== null) total++
   if (filtros.value.categoriaId !== null) total++
+  if (filtros.value.estadoRp) total++
+  if (filtros.value.soloBuscandoRol) total++
   return total
 })
 
@@ -135,7 +144,7 @@ const buscar = async (pagina = 0) => {
   buscado.value = true
 
   try {
-    const params: Record<string, string | number> = { page: pagina, size: TAMANIO_PAGINA }
+    const params: Record<string, string | number | boolean> = { page: pagina, size: TAMANIO_PAGINA }
     const min = edadNumero(filtros.value.edadMin)
     const max = edadNumero(filtros.value.edadMax)
 
@@ -146,6 +155,8 @@ const buscar = async (pagina = 0) => {
     if (min !== null) params.edadMin = min
     if (max !== null) params.edadMax = max
     if (filtros.value.categoriaId !== null) params.categoriaId = filtros.value.categoriaId
+    if (filtros.value.estadoRp) params.estadoRp = filtros.value.estadoRp
+    if (filtros.value.soloBuscandoRol) params.soloBuscandoRol = true
 
     const { data } = await api.get('/personajes/buscar', { params })
     personajes.value = data.content ?? []
@@ -172,6 +183,16 @@ async function revelarResultados(pagina: number) {
   if (pagina > 0 || el.getBoundingClientRect().top > window.innerHeight) {
     el.scrollIntoView({ block: 'start' })
   }
+}
+
+// `soloBuscandoRol` equivale a `estadoRp=BUSCANDO_ROL` en el backend: se hacen
+// excluyentes en la UI para no enviar dos criterios contrapuestos.
+function onCambiarEstadoRp() {
+  if (filtros.value.estadoRp) filtros.value.soloBuscandoRol = false
+}
+
+function onCambiarSoloBuscandoRol() {
+  if (filtros.value.soloBuscandoRol) filtros.value.estadoRp = ''
 }
 
 const limpiarFiltros = () => {
@@ -289,6 +310,38 @@ const limpiarFiltros = () => {
                 placeholder="Ej.: Mago, Guerrero…"
                 autocomplete="off"
               />
+            </div>
+
+            <div class="filtro">
+              <label class="form-label" for="filtro-estado-rp">Estado RP</label>
+              <select
+                id="filtro-estado-rp"
+                v-model="filtros.estadoRp"
+                class="form-select"
+                @change="onCambiarEstadoRp"
+              >
+                <option value="">Cualquiera</option>
+                <option v-for="opcion in opcionesEstadoRp" :key="opcion.value" :value="opcion.value">
+                  {{ opcion.label }}
+                </option>
+              </select>
+            </div>
+
+            <div class="filtro">
+              <span class="form-label d-block">Señal rápida</span>
+              <div class="form-check form-switch">
+                <input
+                  id="filtro-solo-buscando-rol"
+                  v-model="filtros.soloBuscandoRol"
+                  class="form-check-input"
+                  type="checkbox"
+                  role="switch"
+                  @change="onCambiarSoloBuscandoRol"
+                />
+                <label class="form-check-label" for="filtro-solo-buscando-rol">
+                  Solo buscando rol
+                </label>
+              </div>
             </div>
 
             <div class="filtro">
