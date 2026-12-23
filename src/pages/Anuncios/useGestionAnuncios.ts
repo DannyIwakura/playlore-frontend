@@ -3,9 +3,14 @@ import api from '../../services/api'
 import { anunciosApi } from '../../services/anunciosApi'
 import {
   contenidoPlano,
+  datosOpcionalesDesdeEditor,
+  editorAnuncioVacio,
+  editorDesdeAnuncio,
+  type EditorAnuncio,
   idsNumericos,
   MAX_ANUNCIOS_ACTIVOS,
   mensajeErrorApi,
+  validarCamposOpcionales,
   type AnuncioDTO,
   type CategoriaAnuncio,
 } from './anuncios'
@@ -30,7 +35,11 @@ export function useGestionAnuncios({ recargar }: OpcionesGestion) {
   const errorCategorias = ref<string | null>(null)
 
   const modalEditor = ref<EstadoEditor | null>(null)
-  const editor = reactive({ contenido: '', categoriaIds: [] as number[] })
+  const editor = reactive({
+    contenido: '',
+    categoriaIds: [] as number[],
+    ...editorAnuncioVacio(),
+  })
   const errorEditor = ref<string | null>(null)
   const guardando = ref(false)
 
@@ -65,12 +74,18 @@ export function useGestionAnuncios({ recargar }: OpcionesGestion) {
     }
     editor.contenido = anuncio?.contenido ?? ''
     editor.categoriaIds = anuncio ? anuncio.categorias.map((c) => c.idCategoria) : []
+    Object.assign(editor, anuncio ? editorDesdeAnuncio(anuncio) : editorAnuncioVacio())
     errorEditor.value = null
     void cargarCategorias()
   }
 
   function cerrarEditor() {
     modalEditor.value = null
+    errorEditor.value = null
+  }
+
+  function actualizarCampos(cambios: Partial<EditorAnuncio>) {
+    Object.assign(editor, cambios)
     errorEditor.value = null
   }
 
@@ -83,9 +98,16 @@ export function useGestionAnuncios({ recargar }: OpcionesGestion) {
       return
     }
 
+    const errorCampos = validarCamposOpcionales(editor)
+    if (errorCampos) {
+      errorEditor.value = errorCampos
+      return
+    }
+
     const datos = {
       contenido: editor.contenido,
       categoriaIds: idsNumericos(editor.categoriaIds),
+      ...datosOpcionalesDesdeEditor(editor),
       ...(estado.anuncioId === null ? { personajeId: estado.personajeId } : {}),
     }
 
@@ -166,6 +188,7 @@ export function useGestionAnuncios({ recargar }: OpcionesGestion) {
     cargarCategorias,
     abrirEditor,
     cerrarEditor,
+    actualizarCampos,
     guardar,
     cambiarActivo,
     pedirEliminar,
