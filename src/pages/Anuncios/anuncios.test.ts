@@ -10,6 +10,7 @@ import {
   idsExcluidos,
   idsNumericos,
   mapearFiltrosAParams,
+  normalizarRecomendados,
   serializarParamsAnuncios,
   validarCamposOpcionales,
   MAX_BUSCO,
@@ -308,5 +309,29 @@ describe('anuncios (utilidades puras)', () => {
   it('extrae texto plano del HTML del editor para validarlo', () => {
     expect(contenidoPlano('<p>   Hola <strong>mundo</strong>&nbsp;</p>')).toBe('Hola mundo')
     expect(contenidoPlano('<p><br></p>')).toBe('')
+  })
+
+  describe('normalizarRecomendados (F14)', () => {
+    it('ordena por afinidad, acota el score y limpia razones', () => {
+      const resultado = normalizarRecomendados([
+        { anuncio: anuncio(1), score: 20, razones: ['  En línea  ', '', 'En línea'] },
+        { anuncio: anuncio(2), score: 140, razones: ['Coincidís en Fantasía'] },
+        { anuncio: anuncio(3), score: -10, razones: null },
+        { anuncio: null, score: 90, razones: ['Inválido'] },
+        { anuncio: anuncio(2), score: 99, razones: ['Duplicado'] },
+      ])
+      expect(resultado.map((r) => r.anuncio.idAnuncio)).toEqual([2, 1, 3])
+      expect(resultado[0].score).toBe(100)
+      expect(resultado[0].razones).toEqual(['Coincidís en Fantasía'])
+      expect(resultado[1].score).toBe(20)
+      expect(resultado[1].razones).toEqual(['En línea'])
+      expect(resultado[2].score).toBe(0)
+      expect(resultado[2].razones).toEqual([])
+    })
+
+    it('devuelve una lista vacía si la respuesta no es un array', () => {
+      expect(normalizarRecomendados(null)).toEqual([])
+      expect(normalizarRecomendados({ anuncios: [] })).toEqual([])
+    })
   })
 })

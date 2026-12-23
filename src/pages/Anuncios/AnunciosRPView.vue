@@ -23,10 +23,13 @@ import {
   idsExcluidos,
   MAX_MENSAJE_CONTACTO,
   mensajeErrorApi,
+  normalizarRecomendados,
   opcionesFormato,
   opcionesRitmo,
   opcionesTipoEscena,
+  TAMANIO_LOTE,
   type AnuncioDTO,
+  type AnuncioRecomendadoDTO,
   type FiltrosAnuncios,
 } from './anuncios'
 import { anunciosApi } from '../../services/anunciosApi'
@@ -37,7 +40,7 @@ interface PersonajePropio {
   nombre: string
 }
 
-type PestanaAnuncios = 'explorar' | 'guardados'
+type PestanaAnuncios = 'explorar' | 'recomendados' | 'guardados'
 interface EstadoContacto {
   anuncio: AnuncioDTO
   personajeId: number | null
@@ -50,6 +53,7 @@ const router = useRouter()
 const opcionesGenero = ['Masculino', 'Femenino', 'No binario', 'Otro']
 const PESTANAS: { id: PestanaAnuncios; etiqueta: string; icono: string }[] = [
   { id: 'explorar', etiqueta: 'Explorar', icono: 'bi-compass' },
+  { id: 'recomendados', etiqueta: 'Para ti', icono: 'bi-stars' },
   { id: 'guardados', etiqueta: 'Guardados', icono: 'bi-bookmark' },
 ]
 
@@ -62,6 +66,10 @@ const errorEdad = ref<string | null>(null)
 const tabActiva = ref<PestanaAnuncios>('explorar')
 const tablistRef = ref<HTMLElement | null>(null)
 const anuncios = ref<AnuncioDTO[]>([])
+const recomendados = ref<AnuncioRecomendadoDTO[]>([])
+const cargandoRecomendados = ref(false)
+const buscadosRecomendados = ref(false)
+const errorRecomendados = ref<string | null>(null)
 const anunciosGuardados = ref<AnuncioDTO[]>([])
 const cargandoGuardados = ref(false)
 const errorGuardados = ref<string | null>(null)
@@ -224,6 +232,24 @@ function limpiarFiltros() {
   void buscar()
 }
 
+async function cargarRecomendados() {
+  cargandoRecomendados.value = true
+  buscadosRecomendados.value = true
+  errorRecomendados.value = null
+  try {
+    const { data } = await anunciosApi.recomendados(TAMANIO_LOTE)
+    recomendados.value = normalizarRecomendados(data)
+  } catch (e) {
+    recomendados.value = []
+    errorRecomendados.value = mensajeErrorApi(
+      e,
+      'No pudimos cargar las recomendaciones. Inténtalo de nuevo.',
+    )
+  } finally {
+    cargandoRecomendados.value = false
+  }
+}
+
 async function cargarMisAnuncios() {
   cargandoMisAnuncios.value = true
   errorMisAnuncios.value = null
@@ -283,6 +309,12 @@ function actualizarEnListados(idAnuncio: number, cambios: Partial<AnuncioDTO>) {
   anuncios.value = actualizar(anuncios.value)
   anunciosGuardados.value = actualizar(anunciosGuardados.value)
   misAnuncios.value = actualizar(misAnuncios.value)
+  recomendados.value = recomendados.value.map((item) => ({
+    ...item,
+    anuncio: item.anuncio.idAnuncio === idAnuncio
+      ? { ...item.anuncio, ...cambios }
+      : item.anuncio,
+  }))
 }
 
 async function toggleGuardado(anuncio: AnuncioDTO) {
@@ -364,6 +396,9 @@ function enfocarPestana(indice: number) {
 function seleccionarPestana(indice: number) {
   tabActiva.value = PESTANAS[indice].id
   enfocarPestana(indice)
+  if (tabActiva.value === 'recomendados' && !buscadosRecomendados.value) {
+    void cargarRecomendados()
+  }
 }
 
 function onTeclaPestana(event: KeyboardEvent, indice: number) {
@@ -759,6 +794,89 @@ onMounted(async () => {
               </button>
             </div>
           </template>
+        </section>
+
+        <section
+          v-else-if="tabActiva === 'recomendados'"
+          id="anuncios-panel-recomendados"
+          role="tabpanel"
+          aria-labelledby="anuncios-tab-recomendados"
+          tabindex="0"
+        >
+          <p class="visually-hidden" role="status" aria-live="polite">
+            {{ cargandoRecomendados ? 'Cargando recomendaciones…' : `${recomendados.length} anuncios recomendados` }}
+          </p>
+
+          <div class="recomendados-cabecera">
+            <div>
+              <h2 class="pl-page-title pl-page-title--small">Anuncios para ti</h2>
+              <p class="pl-lead">
+                Sugerencias explicables basadas en tus anuncios y categorías; no es un ranking de personas.
+              </p>
+            </div>
+            <button
+              type="button"
+              class="pl-btn pl-btn--secondary pl-btn--sm"
+              :disabled="cargandoRecomendados"
+              @click="cargarRecomendados()"
+            >
+              <i class="bi bi-arrow-clockwise" aria-hidden="true"></i>
+              Actualizar
+            </button>
+          </div>
+
+          <div v-if="errorRecomendados" class="pl-alert pl-alert--danger" role="alert">
+            <i class="bi bi-exclamation-triangle" aria-hidden="true"></i>
+            <span>{{ errorRecomendados }}</span>
+            <button type="button" class="pl-btn pl-btn--secondary pl-btn--sm" @click="cargarRecomendados()">
+              Reintentar
+            </button>
+          </div>
+
+          <div v-else-if="cargandoRecomendados" class="anuncios-grid" aria-hidden="true">
+            <div v-for="n in 3" :key="n" class="anuncio-esqueleto"></div>
+          </div>
+
+          <div v-else-if="recomendados.length === 0" class="pl-empty-state">
+            <span class="pl-empty-state__icon" aria-hidden="true"><i class="bi bi-stars"></i></span>
+            <h3 class="pl-empty-state__title">Sin recomendaciones por ahora</h3>
+            <p>Cuando haya anuncios activos que encajen con tus preferencias, los verás aquí.</p>
+            <button type="button" class="pl-btn pl-btn--secondary" @click="seleccionarPestana(0)">
+              Explorar anuncios
+            </button>
+          </div>
+
+          <div v-else class="anuncios-grid">
+            <article
+              v-for="recomendacion in recomendados"
+              :key="recomendacion.anuncio.idAnuncio"
+              class="recomendacion"
+            >
+              <TarjetaAnuncio
+                :anuncio="recomendacion.anuncio"
+                @ver-perfil="verPerfil"
+                @enviar-mp="enviarMp"
+                @guardar="toggleGuardado"
+                @contactar="abrirContacto"
+                @editar="abrirEditorDesdePanel($event)"
+                @cambiar-activo="activarDesdePanel"
+                @eliminar="pedirEliminar"
+              />
+              <div class="recomendacion__explicacion">
+                <p class="recomendacion__afinidad">
+                  <i class="bi bi-stars" aria-hidden="true"></i>
+                  Afinidad {{ recomendacion.score }}/100
+                </p>
+                <ul v-if="recomendacion.razones.length > 0" class="recomendacion__razones">
+                  <li v-for="razon in recomendacion.razones" :key="razon">
+                    <i class="bi bi-check2" aria-hidden="true"></i>
+                    {{ razon }}
+                  </li>
+                </ul>
+                <p v-else class="recomendacion__sin-razones">Sin señales compartidas todavía.</p>
+              </div>
+            </article>
+          </div>
         </section>
 
         <section
@@ -1269,6 +1387,73 @@ onMounted(async () => {
   display: flex;
   justify-content: center;
   margin-top: 1.5rem;
+}
+
+.recomendados-cabecera {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+
+.recomendados-cabecera .pl-lead {
+  margin-bottom: 0;
+}
+
+.recomendacion {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.recomendacion > :deep(.anuncio-card) {
+  flex: 1 1 auto;
+  margin: 0;
+}
+
+.recomendacion__explicacion {
+  margin-top: 0.55rem;
+  padding: 0.7rem 0.9rem;
+  border: 1px solid var(--pl-border);
+  border-radius: var(--pl-radius-md);
+  background: var(--pl-surface-soft);
+  font-size: 0.82rem;
+}
+
+.recomendacion__afinidad {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin: 0;
+  color: var(--pl-primary-ink);
+  font-weight: 750;
+}
+
+.recomendacion__razones {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem 0.85rem;
+  margin: 0.45rem 0 0;
+  padding: 0;
+  list-style: none;
+  color: var(--pl-muted);
+}
+
+.recomendacion__razones li {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.recomendacion__razones i {
+  color: var(--pl-primary-ink);
+}
+
+.recomendacion__sin-razones {
+  margin: 0.4rem 0 0;
+  color: var(--pl-muted);
 }
 
 .anuncios-mios {
